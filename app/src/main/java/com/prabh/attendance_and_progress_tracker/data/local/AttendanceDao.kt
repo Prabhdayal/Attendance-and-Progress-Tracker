@@ -1,0 +1,68 @@
+package com.prabh.attendance_and_progress_tracker.data.local
+
+import androidx.room.Dao
+import androidx.room.Insert
+import androidx.room.OnConflictStrategy
+import androidx.room.Query
+import kotlinx.coroutines.flow.Flow
+
+@Dao
+interface AttendanceDao{
+    @Query("SELECT * FROM subjects ORDER BY name ASC")
+    fun observeAllSubjects(): Flow<List<SubjectEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.ABORT)
+    suspend fun insertSubject(subject: SubjectEntity): Long
+
+    @Query(
+        """
+            UPDATE subjects
+            SET mst1Marks = :mst1,
+                mst2Marks = :mst2,
+                quiz1Marks = :quiz1,
+                quiz2Marks = :quiz2,
+                assignmentMarks = :assignment
+            WHERE id = :subjectId
+        """
+    )
+    suspend fun updateSubjectMarks(
+        subjectId: Long,
+        mst1: Double?,
+        mst2: Double?,
+        quiz1: Double?,
+        quiz2: Double?,
+        assignment: Double?
+    )
+    // --- Attendance Logs (Immutable once inserted) ---
+    @Query("SELECT * FROM attendance_logs WHERE subjectId = :subjectId ORDER BY epochDay DESC, id DESC")
+    fun observeLogsForSubject(subjectId: Long): Flow<List<AttendanceLogEntity>>
+
+    @Query("SELECT * FROM attendance_logs ORDER BY epochDay DESC, id DESC")
+    fun observeAllLogs(): Flow<List<AttendanceLogEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertAttendanceLog(log: AttendanceLogEntity): Long
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertAttendanceLogs(logs: List<AttendanceLogEntity>)
+
+    // --- Timetable ---
+    @Query("SELECT * FROM timetable_slots WHERE dayOfWeek = :dayOfWeek ORDER BY startMinutesOfDay ASC")
+    fun observeSlotsForDay(dayOfWeek: Int): Flow<List<TimetableEntity>>
+
+    @Query("SELECT * FROM timetable_slots ORDER BY dayOfWeek ASC, startMinutesOfDay ASC")
+    fun observeAllSlots(): Flow<List<TimetableEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertTimetableSlot(slot: TimetableEntity): Long
+
+    // --- MST Exams ---
+    @Query("SELECT * FROM mst_exams ORDER BY examEpochDay ASC")
+    fun observeAllMstExams(): Flow<List<MstExamEntity>>
+
+    @Query("SELECT * FROM mst_exams WHERE examEpochDay = :epochDay")
+    suspend fun getExamsOnDate(epochDay: Long): List<MstExamEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertMstExam(exam: MstExamEntity): Long
+}
