@@ -5,6 +5,9 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.navigation.compose.composable
+import com.prabh.attendance_and_progress_tracker.ui.screens.ScheduleAndMstScreen
+import com.prabh.attendance_and_progress_tracker.ui.screens.SubjectDetailScreen
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Scaffold
@@ -30,12 +33,33 @@ class MainActivity : ComponentActivity() {
                 factory = AttendanceViewModel.Factory(repository)
             )
             AttendanceAndProgressTrackerTheme {
-                DashboardScreen(viewModel = viewModel)
-                Scaffold(modifier = Modifier.fillMaxSize()) { innerPadding ->
-                    Greeting(
-                        name = "Android",
-                        modifier = Modifier.padding(innerPadding)
-                    )
+                val navController = androidx.navigation.compose.rememberNavController()
+
+                androidx.navigation.compose.NavHost(
+                    navController = navController,
+                    startDestination = "dashboard"
+                ) {
+                    composable("dashboard") {
+                        DashboardScreen(
+                            viewModel = viewModel,
+                            onSubjectClick = { id -> navController.navigate("subject/$id") },
+                            onOpenScheduleAndMst = { navController.navigate("schedule_mst") }
+                        )
+                    }
+                    composable("subject/{id}") { backStackEntry ->
+                        val id = backStackEntry.arguments?.getString("id")?.toLongOrNull() ?: return@composable
+                        SubjectDetailScreen(
+                            subjectId = id,
+                            viewModel = viewModel,
+                            onBack = { navController.popBackStack() }
+                        )
+                    }
+                    composable("schedule_mst") {
+                        ScheduleAndMstScreen(
+                            viewModel = viewModel,
+                            onBack = { navController.popBackStack() }
+                        )
+                    }
                 }
             }
         }

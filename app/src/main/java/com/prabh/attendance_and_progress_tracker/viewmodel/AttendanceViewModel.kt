@@ -111,6 +111,119 @@ class AttendanceViewModel(
         semesterTypeFlow.value = type
     }
 
+    // Add these state flows right below semesterTypeFlow:
+    private val lunchStartMinutesFlow = MutableStateFlow(13 * 60) // Default 1:00 PM (780)
+    private val lunchEndMinutesFlow = MutableStateFlow(14 * 60)   // Default 2:00 PM (840)
+
+    val lunchWindow: StateFlow<Pair<Int, Int>> = combine(
+        lunchStartMinutesFlow,
+        lunchEndMinutesFlow
+    ) { start, end -> start to end }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), 780 to 840)
+
+    fun setLunchWindow(startMinutes: Int, endMinutes: Int) {
+        if (endMinutes > startMinutes) {
+            lunchStartMinutesFlow.value = startMinutes
+            lunchEndMinutesFlow.value = endMinutes
+        }
+    }
+
+    /**
+     * Adds a weekly slot (55 min for lecture, 110 min for 2-lecture lab).
+     * Returns false if the slot overlaps with the global lunch break.
+     */
+    fun addTimetableSlot(
+        subjectId: Long,
+        dayOfWeek: Int,
+        startMinutesOfDay: Int,
+        isLab: Boolean
+    ): Boolean {
+        val duration = if (isLab) 110 else 55
+        val endMinutes = startMinutesOfDay + duration
+        val lunchStart = lunchStartMinutesFlow.value
+        val lunchEnd = lunchEndMinutesFlow.value
+
+        val overlapsLunch = startMinutesOfDay < lunchEnd && endMinutes > lunchStart
+        if (overlapsLunch) return false
+
+        viewModelScope.launch {
+            repository.addTimetableSlot(
+                TimetableEntity(
+                    subjectId = subjectId,
+                    dayOfWeek = dayOfWeek,
+                    startMinutesOfDay = startMinutesOfDay,
+                    durationMinutes = duration
+                )
+            )
+        }
+        return true
+    }
+
+    fun addMstExam(
+        subjectId: Long,
+        mstNumber: Int,
+        examEpochDay: Long,
+        timeSlotLabel: String
+    ) {
+        viewModelScope.launch {
+            repository.addMstExam(
+                MstExamEntity(
+                    subjectId = subjectId,
+                    mstNumber = mstNumber.coerceIn(1, 2),
+                    examEpochDay = examEpochDay,
+                    timeSlotLabel = timeSlotLabel.trim()
+                )
+            )
+        }
+    }
+
+    fun buildBackupJson(): String {
+        val state = uiState.value
+        val root = org.json.JSONObject()
+        root.put("exportedAtEpochDay", LocalDate.now().toEpochDay())
+        root.put("semesterType", state.semesterType.name)
+        root.put("lunchStartMinutes", lunchStartMinutesFlow.value)
+        root.put("lunchEndMinutes", lunchEndMinutesFlow.value)
+
+        val subjectsArray = org.json.JSONArray()
+        state.subjects.forEach { item ->
+            val s = item.subject
+            subjectsArray.put(
+                org.json.JSONObject().apply {
+                    put("id", s.id)
+                    put("name", s.name)
+                    put("code", s.code)
+                    put("roomLocation", s.roomLocation)
+                    put("isLab", s.isLab)
+                    put("mst1Marks", s.mst1Marks)
+                    put("mst2Marks", s.mst2Marks)
+                    put("quiz1Marks", s.quiz1Marks)
+                    put("quiz2Marks", s.quiz2Marks)
+                    put("assignmentMarks", s.assignmentMarks)
+                    put("attendancePercentage", item.summary.percentage)
+                }
+            )
+        }
+        root.put("subjects", subjectsArray)
+
+        val logsArray = org.json.JSONArray()
+        state.allLogs.forEach { log ->
+            logsArray.put(
+                org.json.JSONObject().apply {
+                    put("id", log.id)
+                    put("subjectId", log.subjectId)
+                    put("epochDay", log.epochDay)
+                    put("status", log.status.name)
+                    put("isLocked", log.isLocked)
+                    put("note", log.note)
+                }
+            )
+        }
+        root.put("attendanceLogs", logsArray)
+
+        return root.toString(2)
+    }
+
     fun addSubject(
         name: String,
         code: String,
@@ -174,3 +287,4 @@ class AttendanceViewModel(
         }
     }
 }
+

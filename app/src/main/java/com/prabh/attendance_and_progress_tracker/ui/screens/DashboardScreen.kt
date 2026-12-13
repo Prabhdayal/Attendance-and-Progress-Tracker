@@ -54,7 +54,8 @@ import java.util.Locale
 @Composable
 fun DashboardScreen(
     viewModel: AttendanceViewModel,
-    onSubjectClick: (Long) -> Unit = {}
+    onSubjectClick: (Long) -> Unit = {},
+    onOpenScheduleAndMst: () -> Unit = {}
 ) {
     val state by viewModel.uiState.collectAsState()
     var showAddDialog by remember { mutableStateOf(false) }
@@ -78,7 +79,12 @@ fun DashboardScreen(
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
                     containerColor = BackgroundDark
-                )
+                ),
+                actions = {
+                    androidx.compose.material3.TextButton(onClick = onOpenScheduleAndMst) {
+                        Text("MST / Backup", color = AccentPrimary)
+                    }
+                }
             )
         },
         floatingActionButton = {
