@@ -6,6 +6,8 @@ import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.room.TypeConverter
 import androidx.room.TypeConverters
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 
 class AttendanceConverters {
     @TypeConverter
@@ -22,7 +24,7 @@ class AttendanceConverters {
         TimetableEntity::class,
         MstExamEntity::class
     ],
-    version = 1,
+    version = 2,
     exportSchema = true
 )
 @TypeConverters(AttendanceConverters::class)
@@ -38,7 +40,19 @@ abstract class AttendanceDatabase : RoomDatabase() {
                     context.applicationContext,
                     AttendanceDatabase::class.java,
                     "attendance_tracker.db"
-                ).build().also { INSTANCE = it}
+                )
+                    .addMigrations(MIGRATION_1_2)
+                    .build().also { INSTANCE = it}
+            }
+        }
+        val MIGRATION_1_2 = object : Migration(1,2){
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "ALTER TABLE timetable ADD COLUMN lectureNumber INTEGER NOT NULL DEFAULT 1"
+                )
+                db.execSQL(
+                    "ALTER TABLE timetable ADD COLUMN roomLocation TEXT NOT NULL DEFAULT"
+                )
             }
         }
     }

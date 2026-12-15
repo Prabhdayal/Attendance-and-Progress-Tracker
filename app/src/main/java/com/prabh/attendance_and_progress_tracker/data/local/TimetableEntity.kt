@@ -6,7 +6,7 @@ import androidx.room.Index
 import androidx.room.PrimaryKey
 
 @Entity(
-    tableName = "timetable_slots",
+    tableName = "timetable",
     foreignKeys = [
         ForeignKey(
             entity = SubjectEntity::class,
@@ -24,5 +24,7 @@ data class TimetableEntity (
     val subjectId: Long,
     val dayOfWeek: Int,
     val startMinutesOfDay: Int,
-    val durationMinutes: Int = 55
+    val durationMinutes: Int = 55,
+    val lectureNumber: Int = 1,
+    val roomLocation: String = ""
 )

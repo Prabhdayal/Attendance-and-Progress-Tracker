@@ -47,10 +47,10 @@ interface AttendanceDao{
     suspend fun insertAttendanceLogs(logs: List<AttendanceLogEntity>)
 
     // --- Timetable ---
-    @Query("SELECT * FROM timetable_slots WHERE dayOfWeek = :dayOfWeek ORDER BY startMinutesOfDay ASC")
+    @Query("SELECT * FROM timetable WHERE dayOfWeek = :dayOfWeek ORDER BY startMinutesOfDay ASC")
     fun observeSlotsForDay(dayOfWeek: Int): Flow<List<TimetableEntity>>
 
-    @Query("SELECT * FROM timetable_slots ORDER BY dayOfWeek ASC, startMinutesOfDay ASC")
+    @Query("SELECT * FROM timetable ORDER BY dayOfWeek ASC, startMinutesOfDay ASC")
     fun observeAllSlots(): Flow<List<TimetableEntity>>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)

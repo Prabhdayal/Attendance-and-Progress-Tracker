@@ -277,6 +277,47 @@ class AttendanceViewModel(
         }
     }
 
+    fun addLectureSlot(
+        subjectId: Long,
+        dayOfWeek: Int,
+        lectureNumber: Int,
+        roomLocation: String,
+        isLab: Boolean,
+        startMinutesOfDay: Int = defaultStartMinutesForLecture(lectureNumber),
+        durationMinutes: Int = if (isLab) 110 else 55
+    ): Boolean {
+        if (lectureNumber !in 1..8) return false
+
+        val spansLunchAfterLec5 = isLab && lectureNumber == 5
+        if (spansLunchAfterLec5) return false
+
+        val endMinutes = startMinutesOfDay + durationMinutes
+        val lunchStart = lunchStartMinutesFlow.value
+        val lunchEnd = lunchEndMinutesFlow.value
+        if (startMinutesOfDay < lunchEnd && endMinutes > lunchStart) return false
+
+        viewModelScope.launch {
+            repository.addTimetableSlot(
+                TimetableEntity(
+                    subjectId = subjectId,
+                    dayOfWeek = dayOfWeek,
+                    startMinutesOfDay = startMinutesOfDay,
+                    durationMinutes = durationMinutes,
+                    lectureNumber = lectureNumber,
+                    roomLocation = roomLocation.trim()
+                )
+            )
+        }
+        return true
+    }
+
+    private fun defaultStartMinutesForLecture(lectureNumber: Int): Int {
+        // Lectures 1–5 before lunch; Lectures 6–8 after the lunch break following Lecture 5
+        val baseStart = 9 * 60 // 09:00 AM
+        val postLunchOffset = if (lectureNumber >= 6) 60 else 0 // 60-min lunch after Lecture 5
+        return baseStart + ((lectureNumber - 1) * 55) + postLunchOffset
+    }
+
     class Factory(private val repository: AttendanceRepository) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T {
@@ -287,4 +328,3 @@ class AttendanceViewModel(
         }
     }
 }
-

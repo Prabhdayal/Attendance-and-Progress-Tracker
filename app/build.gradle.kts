@@ -58,3 +58,7 @@ dependencies {
     implementation(libs.androidx.lifecycle.viewmodel.compose)
     implementation("androidx.compose.material:material-icons-extended")
 }
+
+ksp{
+    arg("room.schemaLocation","$projectDir/schemas")
+}

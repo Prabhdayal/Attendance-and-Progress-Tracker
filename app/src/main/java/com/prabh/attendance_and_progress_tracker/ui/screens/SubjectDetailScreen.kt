@@ -73,6 +73,9 @@ fun SubjectDetailScreen(
     var startMinute by remember { mutableStateOf("00") }
     var slotStatusMessage by remember { mutableStateOf("") }
 
+    var selectedLecture by remember(subject.id) { mutableIntStateOf(1) }
+    var lectureRoom by remember(subject.id) { mutableStateOf(subject.roomLocation) }
+
     Scaffold(
         containerColor = BackgroundDark,
         topBar = {
@@ -205,28 +208,92 @@ fun SubjectDetailScreen(
                     colors = CardDefaults.cardColors(containerColor = SurfaceDark)
                 ) {
                     Column(
-                        modifier = Modifier.padding(16.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(16.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        val slotLength = if (subject.isLab) 110 else 55
                         Text(
-                            text = "Weekly Timetable ($slotLength mins per session)",
+                            text = "Weekly Timetable (Mon–Fri • 55 mins per lecture)",
                             style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.SemiBold,
                             color = TextPrimaryDark
                         )
 
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        // 1. Day selector (Mon–Fri only; Saturday & Sunday excluded)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
                             listOf(1 to "Mon", 2 to "Tue", 3 to "Wed", 4 to "Thu", 5 to "Fri").forEach { (dayNum, label) ->
                                 FilterChip(
                                     selected = selectedDay == dayNum,
                                     onClick = { selectedDay = dayNum },
-                                    label = { Text(label) }
+                                    label = { Text(label, maxLines = 1, softWrap = false) }
                                 )
                             }
                         }
 
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        // 2. Lecture 1–5 (Before Lunch)
+                        Text(
+                            text = "Before Lunch (Lectures 1–5)",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = TextSecondaryDark
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            (1..5).forEach { lec ->
+                                FilterChip(
+                                    selected = selectedLecture == lec,
+                                    onClick = { selectedLecture = lec },
+                                    label = { Text("L$lec", maxLines = 1, softWrap = false) },
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                        }
+
+                        // Lunch break notice right after Lecture 5
+                        Text(
+                            text = "Lunch Break (After Lecture 5)",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+
+                        // 3. Lecture 6–8 (After Lunch)
+                        Text(
+                            text = "After Lunch (Lectures 6–8)",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = TextSecondaryDark
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            (6..8).forEach { lec ->
+                                FilterChip(
+                                    selected = selectedLecture == lec,
+                                    onClick = { selectedLecture = lec },
+                                    label = { Text("L$lec", maxLines = 1, softWrap = false) },
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                        }
+
+                        // 4. Per-lecture room input
+                        OutlinedTextField(
+                            value = lectureRoom,
+                            onValueChange = { lectureRoom = it },
+                            label = { Text("Room / Lab for this lecture") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+
+                        // 5. Start time inputs
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
                             OutlinedTextField(
                                 value = startHour,
                                 onValueChange = { startHour = it.take(2) },
@@ -247,16 +314,18 @@ fun SubjectDetailScreen(
                             onClick = {
                                 val h = startHour.toIntOrNull()?.coerceIn(0, 23) ?: 9
                                 val m = startMinute.toIntOrNull()?.coerceIn(0, 59) ?: 0
-                                val added = viewModel.addTimetableSlot(
+                                val added = viewModel.addLectureSlot(
                                     subjectId = subject.id,
                                     dayOfWeek = selectedDay,
+                                    lectureNumber = selectedLecture,
+                                    roomLocation = lectureRoom,
                                     startMinutesOfDay = h * 60 + m,
                                     isLab = subject.isLab
                                 )
                                 slotStatusMessage = if (added) {
-                                    "Added ${DayOfWeek.of(selectedDay).name} at %02d:%02d".format(h, m)
+                                    "Added ${DayOfWeek.of(selectedDay).name} • Lec $selectedLecture (${lectureRoom.ifBlank { "No Room" }})"
                                 } else {
-                                    "Blocked: Overlaps with global lunch break!"
+                                    "Blocked: Check Mon-Fri day, Lec 1-8, lunch break after Lec 5, or lab span."
                                 }
                             },
                             modifier = Modifier.fillMaxWidth()
@@ -273,10 +342,8 @@ fun SubjectDetailScreen(
                         }
 
                         subjectSlots.forEach { slot ->
-                            val h = slot.startMinutesOfDay / 60
-                            val m = slot.startMinutesOfDay % 60
                             Text(
-                                text = "• ${DayOfWeek.of(slot.dayOfWeek).name}: %02d:%02d (${slot.durationMinutes} min)".format(h, m),
+                                text = "• ${DayOfWeek.of(slot.dayOfWeek).name} • Lec ${slot.lectureNumber} • Room: ${slot.roomLocation.ifBlank { "—" }} (${slot.durationMinutes} min)",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = TextSecondaryDark
                             )
