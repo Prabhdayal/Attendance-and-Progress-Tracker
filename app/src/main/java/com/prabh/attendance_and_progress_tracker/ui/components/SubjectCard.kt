@@ -59,18 +59,25 @@ fun SubjectCard(
     onOpenDetails: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val percentage = item.summary.percentage
+    // Card shows exact conducted/attended lectures without +4 / +6 semester bonus
+    val conducted = item.exactConductedClasses
+    val attended = item.exactAttendedClasses
+    val percentage = if (conducted == 0) {
+        100.0
+    } else {
+        (attended.toDouble() / conducted.toDouble()) * 100.0
+    }
+
     val statusColor = when {
         percentage >= item.subject.targetPercentage -> SafeGreen
         percentage >= item.subject.targetPercentage - 5.0 -> WarningAmber
         else -> DangerRed
     }
 
-    val bunkMessage = if (percentage >= item.subject.targetPercentage) {
-        "Can skip ${item.summary.safeBunkClasses} class(es)"
-    } else {
-        "Attend ${item.summary.classesNeededToTarget} straight to hit ${item.subject.targetPercentage.toInt()}%"
-    }
+    val hasMst1 = item.subject.mst1Marks != null
+    val hasMst2 = item.subject.mst2Marks != null
+    val hasQuiz = item.subject.quiz1Marks != null || item.subject.quiz2Marks != null
+    val showInternalOnCard = !item.subject.isLab && hasMst1 && hasMst2 && hasQuiz
 
     Card(
         onClick = onOpenDetails,
@@ -113,7 +120,9 @@ fun SubjectCard(
                     val metaLine = buildList {
                         if (item.subject.code.isNotBlank()) add(item.subject.code)
                         if (item.subject.roomLocation.isNotBlank()) add(item.subject.roomLocation)
-                        add("Internal: ${String.format(Locale.US, "%.1f", item.internalMarksTotal)}")
+                        if (showInternalOnCard) {
+                            add("Internal: ${String.format(Locale.US, "%.1f", item.internalMarksTotal)}")
+                        }
                     }.joinToString(" • ")
 
                     Spacer(modifier = Modifier.height(2.dp))
@@ -134,7 +143,7 @@ fun SubjectCard(
                         color = statusColor
                     )
                     Text(
-                        text = "${item.summary.attendedClasses}/${item.summary.conductedClasses}",
+                        text = "$attended/$conducted",
                         style = MaterialTheme.typography.labelMedium,
                         color = TextSecondaryDark
                     )
@@ -143,9 +152,9 @@ fun SubjectCard(
 
             Spacer(modifier = Modifier.height(8.dp))
             Text(
-                text = bunkMessage,
+                text = "Tap card for semester bonus (+4/+6) & details",
                 style = MaterialTheme.typography.bodySmall,
-                color = statusColor
+                color = TextSecondaryDark
             )
 
             Spacer(modifier = Modifier.height(12.dp))
@@ -233,7 +242,7 @@ private fun InteractiveActionButton(
 
     OutlinedButton(
         onClick = {
-            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
             onClick()
         },
         interactionSource = interactionSource,

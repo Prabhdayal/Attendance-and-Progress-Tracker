@@ -2,10 +2,14 @@ package com.prabh.attendance_and_progress_tracker.ui.screens
 
 import java.util.Locale
 
+const val DEFAULT_LUNCH_START_MINUTES = 13 * 60 + 35 // 01:35 PM (815)
+const val DEFAULT_LUNCH_END_MINUTES = 14 * 60 + 30   // 02:30 PM (870)
+
 fun defaultMinutesForLecture(lectureNumber: Int): Int {
-    val baseStart = 9 * 60 // 09:00 AM
-    val postLunchOffset = if (lectureNumber >= 6) 60 else 0 // Lunch break after Lecture 5
-    return baseStart + ((lectureNumber - 1) * 55) + postLunchOffset
+    val clamped = lectureNumber.coerceIn(1, 8)
+    val baseStart = 9 * 60 // 09:00 AM (540)
+    val postLunchOffset = if (clamped >= 6) 55 else 0 // 55-min lunch (01:35 PM - 02:30 PM) after Lec 5
+    return baseStart + ((clamped - 1) * 55) + postLunchOffset
 }
 
 fun formatSingleTime12Hour(totalMinutes: Int, use12Hour: Boolean = true): String {

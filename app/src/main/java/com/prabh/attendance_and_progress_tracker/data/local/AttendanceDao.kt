@@ -73,4 +73,7 @@ interface AttendanceDao{
 
     @Delete
     suspend fun deleteTimetableSlot(slot: TimetableEntity)
+
+    @Delete
+    suspend fun deleteSubject(subject: SubjectEntity)
 }

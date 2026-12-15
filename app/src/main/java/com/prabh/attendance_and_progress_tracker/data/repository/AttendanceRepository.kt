@@ -80,4 +80,8 @@ class AttendanceRepository(private val dao: AttendanceDao) {
     suspend fun deleteTimetableSlot(slot: TimetableEntity){
         dao.deleteTimetableSlot(slot)
     }
+
+    suspend fun deleteSubject(subject: SubjectEntity){
+        dao.deleteSubject(subject)
+    }
 }

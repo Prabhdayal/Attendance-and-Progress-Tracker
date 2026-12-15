@@ -85,7 +85,7 @@ fun AddSubjectDialog(
                 OutlinedTextField(
                     value = roomLocation,
                     onValueChange = { roomLocation = it },
-                    label = { Text("Room / Lab Location") },
+                    label = { Text("Room Number (Optional)") },
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(
                         keyboardType = KeyboardType.Text,

@@ -12,6 +12,7 @@ import com.prabh.attendance_and_progress_tracker.data.repository.AttendanceRepos
 import com.prabh.attendance_and_progress_tracker.domain.AttendanceCalculator
 import com.prabh.attendance_and_progress_tracker.domain.AttendanceSummary
 import com.prabh.attendance_and_progress_tracker.domain.SemesterType
+import com.prabh.attendance_and_progress_tracker.ui.screens.defaultMinutesForLecture
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -23,6 +24,8 @@ import java.time.LocalDate
 data class SubjectDashboardItem(
     val subject: SubjectEntity,
     val summary: AttendanceSummary,
+    val exactAttendedClasses: Int,
+    val exactConductedClasses: Int,
     val internalMarksTotal: Double,
     val todaySlots: List<TimetableEntity>,
     val latestStatusToday: AttendanceStatus?,
@@ -62,11 +65,28 @@ class AttendanceViewModel(
             val subjectLogs = logsBySubject[subject.id].orEmpty()
             val summary = AttendanceCalculator.calculateAttendance(
                 logs = subjectLogs,
-                targetPercentage = 75.0,
+                targetPercentage = subject.targetPercentage,
                 semesterType = semesterType,
                 applyMstBenefits = true
             )
-            val internalTotal = AttendanceCalculator.calculateInternalMarks(subject)
+
+            // Exact conducted & attended classes without semester +4 / +6 bonus
+            val exactAttended = subjectLogs.count {
+                it.status == AttendanceStatus.PRESENT || it.isMstBenefit
+            }
+            val exactConducted = subjectLogs.count {
+                it.status == AttendanceStatus.PRESENT ||
+                        it.status == AttendanceStatus.ABSENT ||
+                        it.isMstBenefit
+            }
+
+            // No internal marks for lab subjects
+            val internalTotal = if (subject.isLab) {
+                0.0
+            } else {
+                AttendanceCalculator.calculateInternalMarks(subject)
+            }
+
             val todaySubjectSlots = slotsBySubject[subject.id]
                 .orEmpty()
                 .filter { it.dayOfWeek == todayDayOfWeek }
@@ -77,6 +97,8 @@ class AttendanceViewModel(
             SubjectDashboardItem(
                 subject = subject,
                 summary = summary,
+                exactAttendedClasses = exactAttended,
+                exactConductedClasses = exactConducted,
                 internalMarksTotal = internalTotal,
                 todaySlots = todaySubjectSlots,
                 latestStatusToday = todayLog?.status,
@@ -85,8 +107,8 @@ class AttendanceViewModel(
             )
         }
 
-        val totalAttended = items.sumOf { it.summary.attendedClasses }
-        val totalConducted = items.sumOf { it.summary.conductedClasses }
+        val totalAttended = items.sumOf { it.exactAttendedClasses }
+        val totalConducted = items.sumOf { it.exactConductedClasses }
         val overallPercent = if (totalConducted == 0) {
             100.0
         } else {
@@ -111,15 +133,14 @@ class AttendanceViewModel(
         semesterTypeFlow.value = type
     }
 
-    // Add these state flows right below semesterTypeFlow:
-    private val lunchStartMinutesFlow = MutableStateFlow(13 * 60) // Default 1:00 PM (780)
-    private val lunchEndMinutesFlow = MutableStateFlow(14 * 60)   // Default 2:00 PM (840)
+    private val lunchStartMinutesFlow = MutableStateFlow(815) // 01:35 PM
+    private val lunchEndMinutesFlow = MutableStateFlow(870)   // 02:30 PM
 
     val lunchWindow: StateFlow<Pair<Int, Int>> = combine(
         lunchStartMinutesFlow,
         lunchEndMinutesFlow
     ) { start, end -> start to end }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), 780 to 840)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), 815 to 870)
 
     fun setLunchWindow(startMinutes: Int, endMinutes: Int) {
         if (endMinutes > startMinutes) {
@@ -128,37 +149,7 @@ class AttendanceViewModel(
         }
     }
 
-    /**
-     * Adds a weekly slot (55 min for lecture, 110 min for 2-lecture lab).
-     * Returns false if the slot overlaps with the global lunch break.
-     */
-    fun addTimetableSlot(
-        subjectId: Long,
-        dayOfWeek: Int,
-        startMinutesOfDay: Int,
-        isLab: Boolean
-    ): Boolean {
-        val duration = if (isLab) 110 else 55
-        val endMinutes = startMinutesOfDay + duration
-        val lunchStart = lunchStartMinutesFlow.value
-        val lunchEnd = lunchEndMinutesFlow.value
-
-        val overlapsLunch = startMinutesOfDay < lunchEnd && endMinutes > lunchStart
-        if (overlapsLunch) return false
-
-        viewModelScope.launch {
-            repository.addTimetableSlot(
-                TimetableEntity(
-                    subjectId = subjectId,
-                    dayOfWeek = dayOfWeek,
-                    startMinutesOfDay = startMinutesOfDay,
-                    durationMinutes = duration
-                )
-            )
-        }
-        return true
-    }
-
+    // MST exams can occur during lunch time, so no lunch check is applied
     fun addMstExam(
         subjectId: Long,
         mstNumber: Int,
@@ -200,7 +191,6 @@ class AttendanceViewModel(
                     put("quiz1Marks", s.quiz1Marks)
                     put("quiz2Marks", s.quiz2Marks)
                     put("assignmentMarks", s.assignmentMarks)
-                    put("attendancePercentage", item.summary.percentage)
                 }
             )
         }
@@ -222,146 +212,6 @@ class AttendanceViewModel(
         root.put("attendanceLogs", logsArray)
 
         return root.toString(2)
-    }
-
-    fun addSubject(
-        name: String,
-        code: String,
-        roomLocation: String,
-        isLab: Boolean
-    ) {
-        val trimmedName = name.trim()
-        if (trimmedName.isEmpty()) return
-
-        viewModelScope.launch {
-            repository.addSubject(
-                SubjectEntity(
-                    name = trimmedName,
-                    code = code.trim(),
-                    roomLocation = roomLocation.trim(),
-                    targetPercentage = 75.0,
-                    isLab = isLab
-                )
-            )
-        }
-    }
-
-    fun markAttendanceForToday(subjectId: Long, status: AttendanceStatus, note: String = "") {
-        viewModelScope.launch {
-            repository.recordAttendance(
-                subjectId = subjectId,
-                epochDay = LocalDate.now().toEpochDay(),
-                status = status,
-                note = note
-            )
-        }
-    }
-
-    fun updateMarks(
-        subjectId: Long,
-        mst1: Double?,
-        mst2: Double?,
-        quiz1: Double?,
-        quiz2: Double?,
-        assignment: Double?
-    ) {
-        viewModelScope.launch {
-            repository.updateMarks(
-                subjectId = subjectId,
-                mst1 = mst1,
-                mst2 = mst2,
-                quiz1 = quiz1,
-                quiz2 = quiz2,
-                assignment = assignment
-            )
-        }
-    }
-
-    fun addLectureSlot(
-        subjectId: Long,
-        dayOfWeek: Int,
-        lectureNumber: Int,
-        roomLocation: String,
-        isLab: Boolean,
-        startMinutesOfDay: Int = defaultStartMinutesForLecture(lectureNumber),
-        durationMinutes: Int = if (isLab) 110 else 55
-    ): Boolean {
-        if (lectureNumber !in 1..8) return false
-
-        val spansLunchAfterLec5 = isLab && lectureNumber == 5
-        if (spansLunchAfterLec5) return false
-
-        val endMinutes = startMinutesOfDay + durationMinutes
-        val lunchStart = lunchStartMinutesFlow.value
-        val lunchEnd = lunchEndMinutesFlow.value
-        if (startMinutesOfDay < lunchEnd && endMinutes > lunchStart) return false
-
-        viewModelScope.launch {
-            repository.addTimetableSlot(
-                TimetableEntity(
-                    subjectId = subjectId,
-                    dayOfWeek = dayOfWeek,
-                    startMinutesOfDay = startMinutesOfDay,
-                    durationMinutes = durationMinutes,
-                    lectureNumber = lectureNumber,
-                    roomLocation = roomLocation.trim()
-                )
-            )
-        }
-        return true
-    }
-
-    private fun defaultStartMinutesForLecture(lectureNumber: Int): Int {
-        // Lectures 1–5 before lunch; Lectures 6–8 after the lunch break following Lecture 5
-        val baseStart = 9 * 60 // 09:00 AM
-        val postLunchOffset = if (lectureNumber >= 6) 60 else 0 // 60-min lunch after Lecture 5
-        return baseStart + ((lectureNumber - 1) * 55) + postLunchOffset
-    }
-
-    class Factory(private val repository: AttendanceRepository) : ViewModelProvider.Factory {
-        @Suppress("UNCHECKED_CAST")
-        override fun <T : ViewModel> create(modelClass: Class<T>): T {
-            if (modelClass.isAssignableFrom(AttendanceViewModel::class.java)) {
-                return AttendanceViewModel(repository) as T
-            }
-            throw IllegalArgumentException("Unknown ViewModel class")
-        }
-    }
-
-    fun deleteTimetableSlot(slot: TimetableEntity){
-        viewModelScope.launch {
-            repository.deleteTimetableSlot(slot)
-        }
-    }
-
-    fun updateTimetableSlot(
-        existing: TimetableEntity,
-        dayOfWeek: Int,
-        lectureNumber: Int,
-        roomLocation: String,
-        startMinutesOfDay: Int
-    ): Boolean {
-        if(dayOfWeek !in 1..5 || lectureNumber !in 1..8)return false
-        val duration = if (existing.durationMinutes == 110) 110 else 55
-        if (duration == 110 && lectureNumber == 5) return false
-
-        val endMinutes = startMinutesOfDay + duration
-        val lunchStart = lunchStartMinutesFlow.value
-        val lunchEnd = lunchEndMinutesFlow.value
-        if (startMinutesOfDay < lunchEnd && endMinutes > lunchStart) return false
-
-        viewModelScope.launch {
-            repository.updateTimetableSlot(
-                existing.copy(
-                    dayOfWeek = dayOfWeek,
-                    lectureNumber = lectureNumber,
-                    roomLocation = roomLocation.trim(),
-                    startMinutesOfDay = startMinutesOfDay,
-                    durationMinutes = duration
-                )
-            )
-        }
-        return true
     }
 
     fun restoreFromJson(
@@ -437,5 +287,150 @@ class AttendanceViewModel(
             }
             onComplete(result)
         }
+    }
+
+    fun addSubject(
+        name: String,
+        code: String,
+        roomLocation: String,
+        isLab: Boolean
+    ) {
+        val trimmedName = name.trim()
+        if (trimmedName.isEmpty()) return
+
+        viewModelScope.launch {
+            repository.addSubject(
+                SubjectEntity(
+                    name = trimmedName,
+                    code = code.trim(),
+                    roomLocation = roomLocation.trim(),
+                    targetPercentage = 75.0,
+                    isLab = isLab
+                )
+            )
+        }
+    }
+
+    fun deleteSubject(subject: SubjectEntity) {
+        viewModelScope.launch {
+            repository.deleteSubject(subject)
+        }
+    }
+
+    fun markAttendanceForToday(subjectId: Long, status: AttendanceStatus, note: String = "") {
+        viewModelScope.launch {
+            repository.recordAttendance(
+                subjectId = subjectId,
+                epochDay = LocalDate.now().toEpochDay(),
+                status = status,
+                note = note
+            )
+        }
+    }
+
+    fun updateMarks(
+        subjectId: Long,
+        mst1: Double?,
+        mst2: Double?,
+        quiz1: Double?,
+        quiz2: Double?,
+        assignment: Double?
+    ) {
+        viewModelScope.launch {
+            val safeMst2 = if (mst1 != null) mst2 else null
+            repository.updateMarks(
+                subjectId = subjectId,
+                mst1 = mst1,
+                mst2 = safeMst2,
+                quiz1 = quiz1,
+                quiz2 = quiz2,
+                assignment = assignment
+            )
+        }
+    }
+
+    fun addLectureSlot(
+        subjectId: Long,
+        dayOfWeek: Int,
+        lectureNumber: Int,
+        roomLocation: String,
+        isLab: Boolean,
+        startMinutesOfDay: Int = defaultMinutesForLecture(lectureNumber),
+        durationMinutes: Int = if (isLab) 110 else 55
+    ): Boolean {
+        if (dayOfWeek !in 1..5 || lectureNumber !in 1..8) return false
+        if (isLab && lectureNumber == 5) return false
+
+        val endMinutes = startMinutesOfDay + durationMinutes
+        val lunchStart = lunchStartMinutesFlow.value
+        val lunchEnd = lunchEndMinutesFlow.value
+        if (startMinutesOfDay < lunchEnd && endMinutes > lunchStart) return false
+
+        viewModelScope.launch {
+            repository.addTimetableSlot(
+                TimetableEntity(
+                    subjectId = subjectId,
+                    dayOfWeek = dayOfWeek,
+                    startMinutesOfDay = startMinutesOfDay,
+                    durationMinutes = durationMinutes,
+                    lectureNumber = lectureNumber,
+                    roomLocation = roomLocation.trim()
+                )
+            )
+        }
+        return true
+    }
+
+    fun deleteTimetableSlot(slot: TimetableEntity) {
+        viewModelScope.launch {
+            repository.deleteTimetableSlot(slot)
+        }
+    }
+
+    fun updateTimetableSlot(
+        existing: TimetableEntity,
+        dayOfWeek: Int,
+        lectureNumber: Int,
+        roomLocation: String,
+        startMinutesOfDay: Int
+    ): Boolean {
+        if (dayOfWeek !in 1..5 || lectureNumber !in 1..8) return false
+        val duration = if (existing.durationMinutes == 110) 110 else 55
+        if (duration == 110 && lectureNumber == 5) return false
+
+        val endMinutes = startMinutesOfDay + duration
+        val lunchStart = lunchStartMinutesFlow.value
+        val lunchEnd = lunchEndMinutesFlow.value
+        if (startMinutesOfDay < lunchEnd && endMinutes > lunchStart) return false
+
+        viewModelScope.launch {
+            repository.updateTimetableSlot(
+                existing.copy(
+                    dayOfWeek = dayOfWeek,
+                    lectureNumber = lectureNumber,
+                    roomLocation = roomLocation.trim(),
+                    startMinutesOfDay = startMinutesOfDay,
+                    durationMinutes = duration
+                )
+            )
+        }
+        return true
+    }
+
+    class Factory(private val repository: AttendanceRepository) : ViewModelProvider.Factory {
+        @Suppress("UNCHECKED_CAST")
+        override fun <T : ViewModel> create(modelClass: Class<T>): T {
+            if (modelClass.isAssignableFrom(AttendanceViewModel::class.java)) {
+                return AttendanceViewModel(repository) as T
+            }
+            throw IllegalArgumentException("Unknown ViewModel class")
+        }
+    }
+
+    fun setSemesterNumber(semesterNumber: Int): SemesterType{
+        val clamped = semesterNumber.coerceAtLeast(1)
+        val type = if (clamped %2 == 0) SemesterType.EVEN else SemesterType.ODD
+        semesterTypeFlow.value = type
+        return type
     }
 }

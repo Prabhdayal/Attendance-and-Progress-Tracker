@@ -20,7 +20,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -32,6 +34,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
@@ -49,6 +52,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.prabh.attendance_and_progress_tracker.data.local.TimetableEntity
+import com.prabh.attendance_and_progress_tracker.domain.SemesterType
 import com.prabh.attendance_and_progress_tracker.ui.theme.BackgroundDark
 import com.prabh.attendance_and_progress_tracker.ui.theme.DangerRed
 import com.prabh.attendance_and_progress_tracker.ui.theme.SafeGreen
@@ -90,6 +94,15 @@ fun SubjectDetailScreen(
         .filter { it.subjectId == subjectId }
         .sortedWith(compareBy({ it.dayOfWeek }, { it.lectureNumber }, { it.startMinutesOfDay }))
 
+    val bonusLectures = if (state.semesterType == SemesterType.EVEN) 6 else 4
+    val bonusAttended = item.exactAttendedClasses + bonusLectures
+    val bonusConducted = item.exactConductedClasses + bonusLectures
+    val bonusPercentage = if (bonusConducted == 0) {
+        100.0
+    } else {
+        (bonusAttended.toDouble() / bonusConducted.toDouble()) * 100.0
+    }
+
     var mst1 by remember(subject.id) { mutableStateOf(subject.mst1Marks?.toString() ?: "") }
     var mst2 by remember(subject.id) { mutableStateOf(subject.mst2Marks?.toString() ?: "") }
     var quiz1 by remember(subject.id) { mutableStateOf(subject.quiz1Marks?.toString() ?: "") }
@@ -107,6 +120,11 @@ fun SubjectDetailScreen(
     var selectedLecture by remember(subject.id) { mutableIntStateOf(1) }
     var lectureRoom by remember(subject.id) { mutableStateOf(subject.roomLocation) }
     var editingSlot by remember(subject.id) { mutableStateOf<TimetableEntity?>(null) }
+    var showDeleteSubjectDialog by remember { mutableStateOf(false) }
+
+    // MST 2 marks are only allowed once MST 1 marks are entered
+    val mst1Entered = mst1.trim().toDoubleOrNull() != null
+    val effectiveMst2 = if (mst1Entered) mst2.toDoubleOrNull() else null
 
     val resetSlotForm = {
         editingSlot = null
@@ -121,10 +139,13 @@ fun SubjectDetailScreen(
 
     val saveMarksAction = {
         keyboardController?.hide()
+        if (!mst1Entered) {
+            mst2 = ""
+        }
         viewModel.updateMarks(
             subjectId = subject.id,
             mst1 = mst1.toDoubleOrNull(),
-            mst2 = mst2.toDoubleOrNull(),
+            mst2 = effectiveMst2,
             quiz1 = quiz1.toDoubleOrNull(),
             quiz2 = quiz2.toDoubleOrNull(),
             assignment = assignment.toDoubleOrNull()
@@ -146,10 +167,10 @@ fun SubjectDetailScreen(
                 startMinutesOfDay = startMins
             )
             if (updated) {
-                slotStatusMessage = "Updated ${DayOfWeek.of(selectedDay).name} • Lec $selectedLecture (${lectureRoom.ifBlank { "No Room" }})"
+                slotStatusMessage = "Updated ${DayOfWeek.of(selectedDay).name} • Lec $selectedLecture"
                 resetSlotForm()
             } else {
-                slotStatusMessage = "Blocked: Check Mon-Fri day, Lec 1-8, lunch break after Lec 5, or lab span."
+                slotStatusMessage = "Blocked: Check Mon-Fri day, Lec 1-8, lunch (01:35 PM - 02:30 PM), or lab span."
             }
         } else {
             val added = viewModel.addLectureSlot(
@@ -161,9 +182,9 @@ fun SubjectDetailScreen(
                 isLab = subject.isLab
             )
             slotStatusMessage = if (added) {
-                "Added ${DayOfWeek.of(selectedDay).name} • Lec $selectedLecture (${lectureRoom.ifBlank { "No Room" }})"
+                "Added ${DayOfWeek.of(selectedDay).name} • Lec $selectedLecture"
             } else {
-                "Blocked: Check Mon-Fri day, Lec 1-8, lunch break after Lec 5, or lab span."
+                "Blocked: Check Mon-Fri day, Lec 1-8, lunch (01:35 PM - 02:30 PM), or lab span."
             }
         }
     }
@@ -188,6 +209,15 @@ fun SubjectDetailScreen(
                         )
                     }
                 },
+                actions = {
+                    IconButton(onClick = { showDeleteSubjectDialog = true }) {
+                        Icon(
+                            imageVector = Icons.Default.Delete,
+                            contentDescription = "Delete Subject",
+                            tint = DangerRed
+                        )
+                    }
+                },
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = BackgroundDark)
             )
         }
@@ -200,7 +230,7 @@ fun SubjectDetailScreen(
             contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            // --- Internal Marks Card ---
+            // --- Semester Bonus (+4 / +6) Card ---
             item {
                 Card(
                     modifier = Modifier.fillMaxWidth(),
@@ -209,98 +239,154 @@ fun SubjectDetailScreen(
                 ) {
                     Column(
                         modifier = Modifier.padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Text(
-                            text = "Internal Marks (Total: ${String.format(Locale.US, "%.2f", item.internalMarksTotal)})",
+                            text = "Semester Bonus (+$bonusLectures Lectures • ${state.semesterType.name})",
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.SemiBold,
                             color = TextPrimaryDark
                         )
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            FilterChip(
+                                selected = state.semesterType == SemesterType.ODD,
+                                onClick = { viewModel.setSemesterType(SemesterType.ODD) },
+                                label = { Text("ODD (+4)") }
+                            )
+                            FilterChip(
+                                selected = state.semesterType == SemesterType.EVEN,
+                                onClick = { viewModel.setSemesterType(SemesterType.EVEN) },
+                                label = { Text("EVEN (+6)") }
+                            )
+                        }
                         Text(
-                            text = "Formula: Avg(MST 1, MST 2) + Max(Quiz 1, Quiz 2) + Assignment",
+                            text = "With +$bonusLectures bonus: $bonusAttended/$bonusConducted (${String.format(Locale.US, "%.1f", bonusPercentage)}%)",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = SafeGreen
+                        )
+                        Text(
+                            text = "Exact without bonus: ${item.exactAttendedClasses}/${item.exactConductedClasses}",
                             style = MaterialTheme.typography.bodySmall,
                             color = TextSecondaryDark
                         )
+                    }
+                }
+            }
 
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            OutlinedTextField(
-                                value = mst1,
-                                onValueChange = { mst1 = sanitizeDecimalInput(it) },
-                                label = { Text("MST 1") },
-                                singleLine = true,
-                                keyboardOptions = KeyboardOptions(
-                                    keyboardType = KeyboardType.Decimal,
-                                    imeAction = ImeAction.Next
-                                ),
-                                modifier = Modifier.weight(1f)
-                            )
-                            OutlinedTextField(
-                                value = mst2,
-                                onValueChange = { mst2 = sanitizeDecimalInput(it) },
-                                label = { Text("MST 2") },
-                                singleLine = true,
-                                keyboardOptions = KeyboardOptions(
-                                    keyboardType = KeyboardType.Decimal,
-                                    imeAction = ImeAction.Next
-                                ),
-                                modifier = Modifier.weight(1f)
-                            )
-                        }
-
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            OutlinedTextField(
-                                value = quiz1,
-                                onValueChange = { quiz1 = sanitizeDecimalInput(it) },
-                                label = { Text("Quiz 1") },
-                                singleLine = true,
-                                keyboardOptions = KeyboardOptions(
-                                    keyboardType = KeyboardType.Decimal,
-                                    imeAction = ImeAction.Next
-                                ),
-                                modifier = Modifier.weight(1f)
-                            )
-                            OutlinedTextField(
-                                value = quiz2,
-                                onValueChange = { quiz2 = sanitizeDecimalInput(it) },
-                                label = { Text("Quiz 2") },
-                                singleLine = true,
-                                keyboardOptions = KeyboardOptions(
-                                    keyboardType = KeyboardType.Decimal,
-                                    imeAction = ImeAction.Next
-                                ),
-                                modifier = Modifier.weight(1f)
-                            )
-                        }
-
-                        OutlinedTextField(
-                            value = assignment,
-                            onValueChange = { assignment = sanitizeDecimalInput(it) },
-                            label = { Text("Custom Assignment Marks") },
-                            singleLine = true,
-                            keyboardOptions = KeyboardOptions(
-                                keyboardType = KeyboardType.Decimal,
-                                imeAction = ImeAction.Done
-                            ),
-                            keyboardActions = KeyboardActions(
-                                onDone = { saveMarksAction() }
-                            ),
-                            modifier = Modifier.fillMaxWidth()
-                        )
-
-                        Button(
-                            onClick = saveMarksAction,
-                            modifier = Modifier.fillMaxWidth()
+            // --- Internal Marks Card (Hidden for Lab subjects) ---
+            if (!subject.isLab) {
+                item {
+                    Card(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(14.dp),
+                        colors = CardDefaults.cardColors(containerColor = SurfaceDark)
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            Text("Save Marks")
-                        }
-
-                        if (marksSavedMessage.isNotEmpty()) {
                             Text(
-                                text = marksSavedMessage,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = SafeGreen
+                                text = "Internal Marks (Total: ${String.format(Locale.US, "%.2f", item.internalMarksTotal)})",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = TextPrimaryDark
                             )
+                            Text(
+                                text = "Formula: Avg(MST 1, MST 2) + Max(Quiz 1, Quiz 2) + Assignment",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = TextSecondaryDark
+                            )
+
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                OutlinedTextField(
+                                    value = mst1,
+                                    onValueChange = { updated ->
+                                        mst1 = sanitizeDecimalInput(updated)
+                                        if (mst1.trim().toDoubleOrNull() == null) {
+                                            mst2 = ""
+                                        }
+                                    },
+                                    label = { Text("MST 1") },
+                                    singleLine = true,
+                                    keyboardOptions = KeyboardOptions(
+                                        keyboardType = KeyboardType.Decimal,
+                                        imeAction = ImeAction.Next
+                                    ),
+                                    modifier = Modifier.weight(1f)
+                                )
+                                OutlinedTextField(
+                                    value = mst2,
+                                    onValueChange = { if (mst1Entered) mst2 = sanitizeDecimalInput(it) },
+                                    label = { Text("MST 2") },
+                                    enabled = mst1Entered,
+                                    supportingText = {
+                                        if (!mst1Entered) {
+                                            Text("Enter MST 1 first", style = MaterialTheme.typography.labelSmall)
+                                        }
+                                    },
+                                    singleLine = true,
+                                    keyboardOptions = KeyboardOptions(
+                                        keyboardType = KeyboardType.Decimal,
+                                        imeAction = ImeAction.Next
+                                    ),
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                OutlinedTextField(
+                                    value = quiz1,
+                                    onValueChange = { quiz1 = sanitizeDecimalInput(it) },
+                                    label = { Text("Quiz 1") },
+                                    singleLine = true,
+                                    keyboardOptions = KeyboardOptions(
+                                        keyboardType = KeyboardType.Decimal,
+                                        imeAction = ImeAction.Next
+                                    ),
+                                    modifier = Modifier.weight(1f)
+                                )
+                                OutlinedTextField(
+                                    value = quiz2,
+                                    onValueChange = { quiz2 = sanitizeDecimalInput(it) },
+                                    label = { Text("Quiz 2") },
+                                    singleLine = true,
+                                    keyboardOptions = KeyboardOptions(
+                                        keyboardType = KeyboardType.Decimal,
+                                        imeAction = ImeAction.Next
+                                    ),
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+
+                            OutlinedTextField(
+                                value = assignment,
+                                onValueChange = { assignment = sanitizeDecimalInput(it) },
+                                label = { Text("Custom Assignment Marks") },
+                                singleLine = true,
+                                keyboardOptions = KeyboardOptions(
+                                    keyboardType = KeyboardType.Decimal,
+                                    imeAction = ImeAction.Done
+                                ),
+                                keyboardActions = KeyboardActions(
+                                    onDone = { saveMarksAction() }
+                                ),
+                                modifier = Modifier.fillMaxWidth()
+                            )
+
+                            Button(
+                                onClick = saveMarksAction,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text("Save Marks")
+                            }
+
+                            if (marksSavedMessage.isNotEmpty()) {
+                                Text(
+                                    text = marksSavedMessage,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = SafeGreen
+                                )
+                            }
                         }
                     }
                 }
@@ -344,7 +430,6 @@ fun SubjectDetailScreen(
                             )
                         }
 
-                        // 1. Day selector (Mon–Fri only; Saturday & Sunday excluded)
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -358,7 +443,6 @@ fun SubjectDetailScreen(
                             }
                         }
 
-                        // 2. Lecture 1–5 (Before Lunch)
                         Text(
                             text = "Before Lunch (Lectures 1–5)",
                             style = MaterialTheme.typography.bodySmall,
@@ -384,14 +468,12 @@ fun SubjectDetailScreen(
                             }
                         }
 
-                        // Lunch break notice right after Lecture 5
                         Text(
-                            text = "Lunch Break (After Lecture 5)",
+                            text = "Lunch Break (01:35 PM – 02:30 PM, After Lecture 5)",
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.primary
                         )
 
-                        // 3. Lecture 6–8 (After Lunch)
                         Text(
                             text = "After Lunch (Lectures 6–8)",
                             style = MaterialTheme.typography.bodySmall,
@@ -417,11 +499,10 @@ fun SubjectDetailScreen(
                             }
                         }
 
-                        // 4. Per-lecture room input
                         OutlinedTextField(
                             value = lectureRoom,
                             onValueChange = { lectureRoom = it },
-                            label = { Text("Room / Lab for this lecture") },
+                            label = { Text("Room for this lecture") },
                             singleLine = true,
                             keyboardOptions = KeyboardOptions(
                                 keyboardType = KeyboardType.Text,
@@ -430,7 +511,6 @@ fun SubjectDetailScreen(
                             modifier = Modifier.fillMaxWidth()
                         )
 
-                        // 5. Start time inputs
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -626,5 +706,36 @@ fun SubjectDetailScreen(
                 }
             }
         }
+    }
+
+    if (showDeleteSubjectDialog) {
+        AlertDialog(
+            onDismissRequest = { showDeleteSubjectDialog = false },
+            containerColor = SurfaceDark,
+            title = { Text("Delete ${subject.name}?", color = TextPrimaryDark) },
+            text = {
+                Text(
+                    text = "This removes the subject and its associated records.",
+                    color = TextSecondaryDark
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showDeleteSubjectDialog = false
+                        viewModel.deleteSubject(subject)
+                        onBack()
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = DangerRed)
+                ) {
+                    Text("Delete")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDeleteSubjectDialog = false }) {
+                    Text("Cancel", color = TextSecondaryDark)
+                }
+            }
+        )
     }
 }

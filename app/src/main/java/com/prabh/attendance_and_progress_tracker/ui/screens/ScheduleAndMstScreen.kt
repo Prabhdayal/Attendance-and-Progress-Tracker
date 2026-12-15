@@ -34,6 +34,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -48,6 +49,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import com.prabh.attendance_and_progress_tracker.domain.SemesterType
 import com.prabh.attendance_and_progress_tracker.ui.theme.BackgroundDark
 import com.prabh.attendance_and_progress_tracker.ui.theme.SafeGreen
 import com.prabh.attendance_and_progress_tracker.ui.theme.SurfaceDark
@@ -65,39 +67,68 @@ fun ScheduleAndMstScreen(
     val context = LocalContext.current
     val keyboardController = LocalSoftwareKeyboardController.current
     val state by viewModel.uiState.collectAsState()
-    val lunchWindow by viewModel.lunchWindow.collectAsState()
 
-    var lunchStartHour by remember { mutableStateOf((lunchWindow.first / 60).toString()) }
-    var lunchEndHour by remember { mutableStateOf((lunchWindow.second / 60).toString()) }
+    var semesterInput by remember(state.semesterType) {
+        mutableStateOf(if (state.semesterType == SemesterType.EVEN) "2" else "1")
+    }
     var statusText by remember { mutableStateOf("") }
     var pendingRestoreJson by remember { mutableStateOf<String?>(null) }
+
+    val parsedSemNumber = semesterInput.toIntOrNull()?.coerceAtLeast(1)
+    val derivedSemesterType = parsedSemNumber?.let {
+        if (it % 2 == 0) SemesterType.EVEN else SemesterType.ODD
+    } ?: state.semesterType
+    val derivedBonus = if (derivedSemesterType == SemesterType.EVEN) 6 else 4
 
     var selectedSubjectId by remember(state.subjects) {
         mutableLongStateOf(state.subjects.firstOrNull()?.subject?.id ?: 0L)
     }
-    var mstNumber by remember { mutableIntStateOf(1) }
-    var examDateInput by remember { mutableStateOf(LocalDate.now().plusDays(1).toString()) }
-    var timeSlotInput by remember { mutableStateOf("10:00 AM - 11:30 AM") }
 
-    val saveLunchAction = {
+    // MST 2 is shown only after MST 1 has happened (scheduled on or before today) for the selected subject
+    val hasMst1Happened = remember(state.mstExams, selectedSubjectId) {
+        val todayEpoch = LocalDate.now().toEpochDay()
+        state.mstExams.any { exam ->
+            exam.subjectId == selectedSubjectId &&
+                    exam.mstNumber == 1 &&
+                    exam.examEpochDay <= todayEpoch
+        }
+    }
+
+    var mstNumber by remember { mutableIntStateOf(1) }
+    LaunchedEffect(hasMst1Happened) {
+        if (!hasMst1Happened && mstNumber == 2) {
+            mstNumber = 1
+        }
+    }
+
+    var examDateInput by remember { mutableStateOf(LocalDate.now().plusDays(1).toString()) }
+    var timeSlotInput by remember { mutableStateOf("01:45 PM - 02:30 PM") }
+
+    val applySemesterAction = {
         keyboardController?.hide()
-        val s = (lunchStartHour.toIntOrNull() ?: 13).coerceIn(0, 22)
-        val e = (lunchEndHour.toIntOrNull() ?: 14).coerceIn(s + 1, 23)
-        viewModel.setLunchWindow(s * 60, e * 60)
-        statusText = "Global lunch set to %02d:00 - %02d:00".format(s, e)
+        val semNum = semesterInput.toIntOrNull()?.coerceIn(1, 12)
+        if (semNum != null) {
+            val appliedType = viewModel.setSemesterNumber(semNum)
+            val bonus = if (appliedType == SemesterType.EVEN) 6 else 4
+            statusText = "Semester $semNum (${appliedType.name}) set — +$bonus lecture benefit active."
+        } else {
+            statusText = "Enter a valid semester number (e.g. 1, 2, 3, 4, 5...)."
+        }
     }
 
     val saveMstExamAction = {
         keyboardController?.hide()
         val parsedDate = runCatching { LocalDate.parse(examDateInput.trim()) }.getOrNull()
         if (parsedDate != null && selectedSubjectId != 0L) {
+            val chosenMst = if (mstNumber == 2 && hasMst1Happened) 2 else 1
+            // MSTs can fall during lunch time, so no lunch check blocks saving
             viewModel.addMstExam(
                 subjectId = selectedSubjectId,
-                mstNumber = mstNumber,
+                mstNumber = chosenMst,
                 examEpochDay = parsedDate.toEpochDay(),
                 timeSlotLabel = timeSlotInput
             )
-            statusText = "MST $mstNumber scheduled for $parsedDate"
+            statusText = "MST $chosenMst scheduled for $parsedDate"
         } else {
             statusText = "Check date format (YYYY-MM-DD) and subject selection."
         }
@@ -161,7 +192,7 @@ fun ScheduleAndMstScreen(
             contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            // --- Global Lunch Window ---
+            // --- Current Semester Number (1, 2, 3...) -> ODD (+4) / EVEN (+6) ---
             item {
                 Card(
                     modifier = Modifier.fillMaxWidth(),
@@ -173,49 +204,45 @@ fun ScheduleAndMstScreen(
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         Text(
-                            text = "Global Lunch Break (24h Hour)",
+                            text = "Current Semester",
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.SemiBold,
                             color = TextPrimaryDark
                         )
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            OutlinedTextField(
-                                value = lunchStartHour,
-                                onValueChange = { lunchStartHour = it.filter(Char::isDigit).take(2) },
-                                label = { Text("Start Hour (e.g. 13)") },
-                                singleLine = true,
-                                keyboardOptions = KeyboardOptions(
-                                    keyboardType = KeyboardType.Number,
-                                    imeAction = ImeAction.Next
-                                ),
-                                modifier = Modifier.weight(1f)
-                            )
-                            OutlinedTextField(
-                                value = lunchEndHour,
-                                onValueChange = { lunchEndHour = it.filter(Char::isDigit).take(2) },
-                                label = { Text("End Hour (e.g. 14)") },
-                                singleLine = true,
-                                keyboardOptions = KeyboardOptions(
-                                    keyboardType = KeyboardType.Number,
-                                    imeAction = ImeAction.Done
-                                ),
-                                keyboardActions = KeyboardActions(
-                                    onDone = { saveLunchAction() }
-                                ),
-                                modifier = Modifier.weight(1f)
-                            )
-                        }
+                        Text(
+                            text = "Odd semesters (1, 3, 5...) add +4 lectures; Even semesters (2, 4, 6...) add +6 lectures on subject detail.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = TextSecondaryDark
+                        )
+                        OutlinedTextField(
+                            value = semesterInput,
+                            onValueChange = { semesterInput = it.filter(Char::isDigit).take(2) },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(
+                                keyboardType = KeyboardType.Number,
+                                imeAction = ImeAction.Done
+                            ),
+                            keyboardActions = KeyboardActions(
+                                onDone = { applySemesterAction() }
+                            ),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        Text(
+                            text = "Detected: ${derivedSemesterType.name} Semester → +$derivedBonus lecture benefit",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = SafeGreen
+                        )
                         Button(
-                            onClick = saveLunchAction,
+                            onClick = applySemesterAction,
                             modifier = Modifier.fillMaxWidth()
                         ) {
-                            Text("Save Global Lunch")
+                            Text("Save Semester")
                         }
                     }
                 }
             }
 
-            // --- MST Exam Scheduler ---
+            // --- MST Exam Scheduler (Lunch time allowed; MST 2 shown only after MST 1) ---
             item {
                 Card(
                     modifier = Modifier.fillMaxWidth(),
@@ -232,19 +259,11 @@ fun ScheduleAndMstScreen(
                             fontWeight = FontWeight.SemiBold,
                             color = TextPrimaryDark
                         )
-
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            FilterChip(
-                                selected = mstNumber == 1,
-                                onClick = { mstNumber = 1 },
-                                label = { Text("MST 1") }
-                            )
-                            FilterChip(
-                                selected = mstNumber == 2,
-                                onClick = { mstNumber = 2 },
-                                label = { Text("MST 2") }
-                            )
-                        }
+                        Text(
+                            text = "Lunch break (01:35 PM – 02:30 PM) is bypassed for MST slots.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = TextSecondaryDark
+                        )
 
                         if (state.subjects.isNotEmpty()) {
                             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -255,6 +274,21 @@ fun ScheduleAndMstScreen(
                                         label = { Text(item.subject.name.take(12)) }
                                     )
                                 }
+                            }
+                        }
+
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            FilterChip(
+                                selected = mstNumber == 1,
+                                onClick = { mstNumber = 1 },
+                                label = { Text("MST 1") }
+                            )
+                            if (hasMst1Happened) {
+                                FilterChip(
+                                    selected = mstNumber == 2,
+                                    onClick = { mstNumber = 2 },
+                                    label = { Text("MST 2") }
+                                )
                             }
                         }
 
