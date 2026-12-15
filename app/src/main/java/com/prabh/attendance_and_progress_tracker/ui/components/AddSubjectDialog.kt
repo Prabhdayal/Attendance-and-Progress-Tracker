@@ -4,6 +4,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
@@ -18,6 +20,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.prabh.attendance_and_progress_tracker.ui.theme.SurfaceDark
 import com.prabh.attendance_and_progress_tracker.ui.theme.TextPrimaryDark
@@ -28,10 +33,20 @@ fun AddSubjectDialog(
     onDismiss: () -> Unit,
     onConfirm: (name: String, code: String, roomLocation: String, isLab: Boolean) -> Unit
 ) {
+    val keyboardController = LocalSoftwareKeyboardController.current
     var name by remember { mutableStateOf("") }
     var code by remember { mutableStateOf("") }
     var roomLocation by remember { mutableStateOf("") }
     var isLab by remember { mutableStateOf(false) }
+
+    val submitSubject = {
+        val trimmedName = name.trim()
+        if (trimmedName.isNotEmpty()) {
+            keyboardController?.hide()
+            onConfirm(trimmedName, code.trim(), roomLocation.trim(), isLab)
+            onDismiss()
+        }
+    }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -50,6 +65,10 @@ fun AddSubjectDialog(
                     onValueChange = { name = it },
                     label = { Text("Subject Name *") },
                     singleLine = true,
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = KeyboardType.Text,
+                        imeAction = ImeAction.Next
+                    ),
                     modifier = Modifier.fillMaxWidth()
                 )
                 OutlinedTextField(
@@ -57,6 +76,10 @@ fun AddSubjectDialog(
                     onValueChange = { code = it },
                     label = { Text("Subject Code (Optional)") },
                     singleLine = true,
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = KeyboardType.Text,
+                        imeAction = ImeAction.Next
+                    ),
                     modifier = Modifier.fillMaxWidth()
                 )
                 OutlinedTextField(
@@ -64,6 +87,13 @@ fun AddSubjectDialog(
                     onValueChange = { roomLocation = it },
                     label = { Text("Room / Lab Location") },
                     singleLine = true,
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = KeyboardType.Text,
+                        imeAction = ImeAction.Done
+                    ),
+                    keyboardActions = KeyboardActions(
+                        onDone = { submitSubject() }
+                    ),
                     modifier = Modifier.fillMaxWidth()
                 )
                 Row(
@@ -85,12 +115,7 @@ fun AddSubjectDialog(
         },
         confirmButton = {
             Button(
-                onClick = {
-                    if (name.isNotBlank()) {
-                        onConfirm(name, code, roomLocation, isLab)
-                        onDismiss()
-                    }
-                },
+                onClick = submitSubject,
                 enabled = name.isNotBlank()
             ) {
                 Text("Save")

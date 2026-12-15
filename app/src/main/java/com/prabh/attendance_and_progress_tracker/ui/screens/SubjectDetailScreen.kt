@@ -8,12 +8,18 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -22,6 +28,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
@@ -34,19 +41,38 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import com.prabh.attendance_and_progress_tracker.data.local.TimetableEntity
 import com.prabh.attendance_and_progress_tracker.ui.theme.BackgroundDark
 import com.prabh.attendance_and_progress_tracker.ui.theme.DangerRed
 import com.prabh.attendance_and_progress_tracker.ui.theme.SafeGreen
 import com.prabh.attendance_and_progress_tracker.ui.theme.SurfaceDark
+import com.prabh.attendance_and_progress_tracker.ui.theme.SurfaceElevatedDark
 import com.prabh.attendance_and_progress_tracker.ui.theme.TextPrimaryDark
 import com.prabh.attendance_and_progress_tracker.ui.theme.TextSecondaryDark
 import com.prabh.attendance_and_progress_tracker.viewmodel.AttendanceViewModel
 import java.time.DayOfWeek
 import java.time.LocalDate
 import java.util.Locale
+
+private fun sanitizeDecimalInput(raw: String): String = buildString {
+    var hasDot = false
+    for (ch in raw) {
+        when {
+            ch.isDigit() -> append(ch)
+            ch == '.' && !hasDot -> {
+                append(ch)
+                hasDot = true
+            }
+        }
+    }
+}.take(6)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -55,11 +81,14 @@ fun SubjectDetailScreen(
     viewModel: AttendanceViewModel,
     onBack: () -> Unit
 ) {
+    val keyboardController = LocalSoftwareKeyboardController.current
     val state by viewModel.uiState.collectAsState()
     val item = state.subjects.firstOrNull { it.subject.id == subjectId } ?: return
     val subject = item.subject
     val subjectLogs = state.allLogs.filter { it.subjectId == subjectId }
-    val subjectSlots = state.timetableSlots.filter { it.subjectId == subjectId }
+    val subjectSlots = state.timetableSlots
+        .filter { it.subjectId == subjectId }
+        .sortedWith(compareBy({ it.dayOfWeek }, { it.lectureNumber }, { it.startMinutesOfDay }))
 
     var mst1 by remember(subject.id) { mutableStateOf(subject.mst1Marks?.toString() ?: "") }
     var mst2 by remember(subject.id) { mutableStateOf(subject.mst2Marks?.toString() ?: "") }
@@ -68,6 +97,8 @@ fun SubjectDetailScreen(
     var assignment by remember(subject.id) { mutableStateOf(subject.assignmentMarks?.toString() ?: "") }
     var marksSavedMessage by remember { mutableStateOf("") }
 
+    var use12Hour by remember { mutableStateOf(true) }
+    var isPm by remember { mutableStateOf(false) }
     var selectedDay by remember { mutableIntStateOf(1) } // 1 = Mon .. 5 = Fri
     var startHour by remember { mutableStateOf("09") }
     var startMinute by remember { mutableStateOf("00") }
@@ -75,6 +106,67 @@ fun SubjectDetailScreen(
 
     var selectedLecture by remember(subject.id) { mutableIntStateOf(1) }
     var lectureRoom by remember(subject.id) { mutableStateOf(subject.roomLocation) }
+    var editingSlot by remember(subject.id) { mutableStateOf<TimetableEntity?>(null) }
+
+    val resetSlotForm = {
+        editingSlot = null
+        selectedDay = 1
+        selectedLecture = 1
+        lectureRoom = subject.roomLocation
+        val (h, m, pm) = splitMinutesToFields(defaultMinutesForLecture(1), use12Hour)
+        startHour = h
+        startMinute = m
+        isPm = pm
+    }
+
+    val saveMarksAction = {
+        keyboardController?.hide()
+        viewModel.updateMarks(
+            subjectId = subject.id,
+            mst1 = mst1.toDoubleOrNull(),
+            mst2 = mst2.toDoubleOrNull(),
+            quiz1 = quiz1.toDoubleOrNull(),
+            quiz2 = quiz2.toDoubleOrNull(),
+            assignment = assignment.toDoubleOrNull()
+        )
+        marksSavedMessage = "Internal marks updated."
+    }
+
+    val submitSlotAction = {
+        keyboardController?.hide()
+        val startMins = toMinutesOfDay(startHour, startMinute, use12Hour, isPm)
+        val targetSlot = editingSlot
+
+        if (targetSlot != null) {
+            val updated = viewModel.updateTimetableSlot(
+                existing = targetSlot,
+                dayOfWeek = selectedDay,
+                lectureNumber = selectedLecture,
+                roomLocation = lectureRoom,
+                startMinutesOfDay = startMins
+            )
+            if (updated) {
+                slotStatusMessage = "Updated ${DayOfWeek.of(selectedDay).name} • Lec $selectedLecture (${lectureRoom.ifBlank { "No Room" }})"
+                resetSlotForm()
+            } else {
+                slotStatusMessage = "Blocked: Check Mon-Fri day, Lec 1-8, lunch break after Lec 5, or lab span."
+            }
+        } else {
+            val added = viewModel.addLectureSlot(
+                subjectId = subject.id,
+                dayOfWeek = selectedDay,
+                lectureNumber = selectedLecture,
+                roomLocation = lectureRoom,
+                startMinutesOfDay = startMins,
+                isLab = subject.isLab
+            )
+            slotStatusMessage = if (added) {
+                "Added ${DayOfWeek.of(selectedDay).name} • Lec $selectedLecture (${lectureRoom.ifBlank { "No Room" }})"
+            } else {
+                "Blocked: Check Mon-Fri day, Lec 1-8, lunch break after Lec 5, or lab span."
+            }
+        }
+    }
 
     Scaffold(
         containerColor = BackgroundDark,
@@ -103,7 +195,8 @@ fun SubjectDetailScreen(
         LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(innerPadding),
+                .padding(innerPadding)
+                .imePadding(),
             contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
@@ -133,16 +226,24 @@ fun SubjectDetailScreen(
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             OutlinedTextField(
                                 value = mst1,
-                                onValueChange = { mst1 = it },
+                                onValueChange = { mst1 = sanitizeDecimalInput(it) },
                                 label = { Text("MST 1") },
                                 singleLine = true,
+                                keyboardOptions = KeyboardOptions(
+                                    keyboardType = KeyboardType.Decimal,
+                                    imeAction = ImeAction.Next
+                                ),
                                 modifier = Modifier.weight(1f)
                             )
                             OutlinedTextField(
                                 value = mst2,
-                                onValueChange = { mst2 = it },
+                                onValueChange = { mst2 = sanitizeDecimalInput(it) },
                                 label = { Text("MST 2") },
                                 singleLine = true,
+                                keyboardOptions = KeyboardOptions(
+                                    keyboardType = KeyboardType.Decimal,
+                                    imeAction = ImeAction.Next
+                                ),
                                 modifier = Modifier.weight(1f)
                             )
                         }
@@ -150,40 +251,45 @@ fun SubjectDetailScreen(
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             OutlinedTextField(
                                 value = quiz1,
-                                onValueChange = { quiz1 = it },
+                                onValueChange = { quiz1 = sanitizeDecimalInput(it) },
                                 label = { Text("Quiz 1") },
                                 singleLine = true,
+                                keyboardOptions = KeyboardOptions(
+                                    keyboardType = KeyboardType.Decimal,
+                                    imeAction = ImeAction.Next
+                                ),
                                 modifier = Modifier.weight(1f)
                             )
                             OutlinedTextField(
                                 value = quiz2,
-                                onValueChange = { quiz2 = it },
+                                onValueChange = { quiz2 = sanitizeDecimalInput(it) },
                                 label = { Text("Quiz 2") },
                                 singleLine = true,
+                                keyboardOptions = KeyboardOptions(
+                                    keyboardType = KeyboardType.Decimal,
+                                    imeAction = ImeAction.Next
+                                ),
                                 modifier = Modifier.weight(1f)
                             )
                         }
 
                         OutlinedTextField(
                             value = assignment,
-                            onValueChange = { assignment = it },
+                            onValueChange = { assignment = sanitizeDecimalInput(it) },
                             label = { Text("Custom Assignment Marks") },
                             singleLine = true,
+                            keyboardOptions = KeyboardOptions(
+                                keyboardType = KeyboardType.Decimal,
+                                imeAction = ImeAction.Done
+                            ),
+                            keyboardActions = KeyboardActions(
+                                onDone = { saveMarksAction() }
+                            ),
                             modifier = Modifier.fillMaxWidth()
                         )
 
                         Button(
-                            onClick = {
-                                viewModel.updateMarks(
-                                    subjectId = subject.id,
-                                    mst1 = mst1.toDoubleOrNull(),
-                                    mst2 = mst2.toDoubleOrNull(),
-                                    quiz1 = quiz1.toDoubleOrNull(),
-                                    quiz2 = quiz2.toDoubleOrNull(),
-                                    assignment = assignment.toDoubleOrNull()
-                                )
-                                marksSavedMessage = "Internal marks updated."
-                            },
+                            onClick = saveMarksAction,
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Text("Save Marks")
@@ -213,11 +319,30 @@ fun SubjectDetailScreen(
                             .padding(16.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Text(
-                            text = "Weekly Timetable (Mon–Fri • 55 mins per lecture)",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = TextPrimaryDark
-                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = if (editingSlot != null) "Edit Timetable Slot" else "Weekly Timetable (Mon–Fri • 55m)",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = TextPrimaryDark,
+                                modifier = Modifier.weight(1f)
+                            )
+                            FilterChip(
+                                selected = use12Hour,
+                                onClick = {
+                                    val currentMins = toMinutesOfDay(startHour, startMinute, use12Hour, isPm)
+                                    use12Hour = !use12Hour
+                                    val (h, m, pm) = splitMinutesToFields(currentMins, use12Hour)
+                                    startHour = h
+                                    startMinute = m
+                                    isPm = pm
+                                },
+                                label = { Text(if (use12Hour) "12h AM/PM" else "24h") }
+                            )
+                        }
 
                         // 1. Day selector (Mon–Fri only; Saturday & Sunday excluded)
                         Row(
@@ -246,7 +371,13 @@ fun SubjectDetailScreen(
                             (1..5).forEach { lec ->
                                 FilterChip(
                                     selected = selectedLecture == lec,
-                                    onClick = { selectedLecture = lec },
+                                    onClick = {
+                                        selectedLecture = lec
+                                        val (h, m, pm) = splitMinutesToFields(defaultMinutesForLecture(lec), use12Hour)
+                                        startHour = h
+                                        startMinute = m
+                                        isPm = pm
+                                    },
                                     label = { Text("L$lec", maxLines = 1, softWrap = false) },
                                     modifier = Modifier.weight(1f)
                                 )
@@ -273,7 +404,13 @@ fun SubjectDetailScreen(
                             (6..8).forEach { lec ->
                                 FilterChip(
                                     selected = selectedLecture == lec,
-                                    onClick = { selectedLecture = lec },
+                                    onClick = {
+                                        selectedLecture = lec
+                                        val (h, m, pm) = splitMinutesToFields(defaultMinutesForLecture(lec), use12Hour)
+                                        startHour = h
+                                        startMinute = m
+                                        isPm = pm
+                                    },
                                     label = { Text("L$lec", maxLines = 1, softWrap = false) },
                                     modifier = Modifier.weight(1f)
                                 )
@@ -286,6 +423,10 @@ fun SubjectDetailScreen(
                             onValueChange = { lectureRoom = it },
                             label = { Text("Room / Lab for this lecture") },
                             singleLine = true,
+                            keyboardOptions = KeyboardOptions(
+                                keyboardType = KeyboardType.Text,
+                                imeAction = ImeAction.Next
+                            ),
                             modifier = Modifier.fillMaxWidth()
                         )
 
@@ -296,41 +437,67 @@ fun SubjectDetailScreen(
                         ) {
                             OutlinedTextField(
                                 value = startHour,
-                                onValueChange = { startHour = it.take(2) },
-                                label = { Text("Hour (0-23)") },
+                                onValueChange = { startHour = it.filter(Char::isDigit).take(2) },
+                                label = { Text(if (use12Hour) "Hour (1-12)" else "Hour (0-23)") },
                                 singleLine = true,
+                                keyboardOptions = KeyboardOptions(
+                                    keyboardType = KeyboardType.Number,
+                                    imeAction = ImeAction.Next
+                                ),
                                 modifier = Modifier.weight(1f)
                             )
                             OutlinedTextField(
                                 value = startMinute,
-                                onValueChange = { startMinute = it.take(2) },
+                                onValueChange = { startMinute = it.filter(Char::isDigit).take(2) },
                                 label = { Text("Minute (0-59)") },
                                 singleLine = true,
+                                keyboardOptions = KeyboardOptions(
+                                    keyboardType = KeyboardType.Number,
+                                    imeAction = ImeAction.Done
+                                ),
+                                keyboardActions = KeyboardActions(
+                                    onDone = { submitSlotAction() }
+                                ),
                                 modifier = Modifier.weight(1f)
                             )
                         }
 
-                        Button(
-                            onClick = {
-                                val h = startHour.toIntOrNull()?.coerceIn(0, 23) ?: 9
-                                val m = startMinute.toIntOrNull()?.coerceIn(0, 59) ?: 0
-                                val added = viewModel.addLectureSlot(
-                                    subjectId = subject.id,
-                                    dayOfWeek = selectedDay,
-                                    lectureNumber = selectedLecture,
-                                    roomLocation = lectureRoom,
-                                    startMinutesOfDay = h * 60 + m,
-                                    isLab = subject.isLab
+                        if (use12Hour) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                FilterChip(
+                                    selected = !isPm,
+                                    onClick = { isPm = false },
+                                    label = { Text("AM") }
                                 )
-                                slotStatusMessage = if (added) {
-                                    "Added ${DayOfWeek.of(selectedDay).name} • Lec $selectedLecture (${lectureRoom.ifBlank { "No Room" }})"
-                                } else {
-                                    "Blocked: Check Mon-Fri day, Lec 1-8, lunch break after Lec 5, or lab span."
-                                }
-                            },
-                            modifier = Modifier.fillMaxWidth()
+                                FilterChip(
+                                    selected = isPm,
+                                    onClick = { isPm = true },
+                                    label = { Text("PM") }
+                                )
+                            }
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Text("Add Class Slot")
+                            if (editingSlot != null) {
+                                OutlinedButton(
+                                    onClick = {
+                                        resetSlotForm()
+                                        slotStatusMessage = "Edit cancelled."
+                                    },
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Text("Cancel Edit")
+                                }
+                            }
+                            Button(
+                                onClick = submitSlotAction,
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Text(if (editingSlot != null) "Update Class Slot" else "Add Class Slot")
+                            }
                         }
 
                         if (slotStatusMessage.isNotEmpty()) {
@@ -342,11 +509,71 @@ fun SubjectDetailScreen(
                         }
 
                         subjectSlots.forEach { slot ->
-                            Text(
-                                text = "• ${DayOfWeek.of(slot.dayOfWeek).name} • Lec ${slot.lectureNumber} • Room: ${slot.roomLocation.ifBlank { "—" }} (${slot.durationMinutes} min)",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = TextSecondaryDark
-                            )
+                            Card(
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = RoundedCornerShape(10.dp),
+                                colors = CardDefaults.cardColors(containerColor = SurfaceElevatedDark)
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = "${DayOfWeek.of(slot.dayOfWeek).name} • Lec ${slot.lectureNumber}",
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = TextPrimaryDark
+                                        )
+                                        Text(
+                                            text = "${formatSlotTimeRange(slot.startMinutesOfDay, slot.durationMinutes, use12Hour)} • Room: ${slot.roomLocation.ifBlank { "—" }}",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = TextSecondaryDark
+                                        )
+                                    }
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        IconButton(
+                                            onClick = {
+                                                editingSlot = slot
+                                                selectedDay = slot.dayOfWeek
+                                                selectedLecture = slot.lectureNumber
+                                                lectureRoom = slot.roomLocation
+                                                val (h, m, pm) = splitMinutesToFields(slot.startMinutesOfDay, use12Hour)
+                                                startHour = h
+                                                startMinute = m
+                                                isPm = pm
+                                                slotStatusMessage = "Editing ${DayOfWeek.of(slot.dayOfWeek).name} • Lec ${slot.lectureNumber}"
+                                            }
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.Edit,
+                                                contentDescription = "Edit Slot",
+                                                tint = TextPrimaryDark,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
+                                        IconButton(
+                                            onClick = {
+                                                if (editingSlot?.id == slot.id) {
+                                                    resetSlotForm()
+                                                }
+                                                viewModel.deleteTimetableSlot(slot)
+                                                slotStatusMessage = "Deleted ${DayOfWeek.of(slot.dayOfWeek).name} • Lec ${slot.lectureNumber}"
+                                            }
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.Delete,
+                                                contentDescription = "Delete Slot",
+                                                tint = DangerRed,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                 }

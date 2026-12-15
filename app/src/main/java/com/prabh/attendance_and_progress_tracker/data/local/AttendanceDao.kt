@@ -1,9 +1,11 @@
 package com.prabh.attendance_and_progress_tracker.data.local
 
 import androidx.room.Dao
+import androidx.room.Delete
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
+import androidx.room.Update
 import kotlinx.coroutines.flow.Flow
 
 @Dao
@@ -65,4 +67,10 @@ interface AttendanceDao{
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertMstExam(exam: MstExamEntity): Long
+
+    @Update
+    suspend fun updateTimetableSlot(slot: TimetableEntity)
+
+    @Delete
+    suspend fun deleteTimetableSlot(slot: TimetableEntity)
 }

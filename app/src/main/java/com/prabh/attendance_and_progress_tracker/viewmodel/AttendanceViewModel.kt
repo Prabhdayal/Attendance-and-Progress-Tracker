@@ -327,4 +327,115 @@ class AttendanceViewModel(
             throw IllegalArgumentException("Unknown ViewModel class")
         }
     }
+
+    fun deleteTimetableSlot(slot: TimetableEntity){
+        viewModelScope.launch {
+            repository.deleteTimetableSlot(slot)
+        }
+    }
+
+    fun updateTimetableSlot(
+        existing: TimetableEntity,
+        dayOfWeek: Int,
+        lectureNumber: Int,
+        roomLocation: String,
+        startMinutesOfDay: Int
+    ): Boolean {
+        if(dayOfWeek !in 1..5 || lectureNumber !in 1..8)return false
+        val duration = if (existing.durationMinutes == 110) 110 else 55
+        if (duration == 110 && lectureNumber == 5) return false
+
+        val endMinutes = startMinutesOfDay + duration
+        val lunchStart = lunchStartMinutesFlow.value
+        val lunchEnd = lunchEndMinutesFlow.value
+        if (startMinutesOfDay < lunchEnd && endMinutes > lunchStart) return false
+
+        viewModelScope.launch {
+            repository.updateTimetableSlot(
+                existing.copy(
+                    dayOfWeek = dayOfWeek,
+                    lectureNumber = lectureNumber,
+                    roomLocation = roomLocation.trim(),
+                    startMinutesOfDay = startMinutesOfDay,
+                    durationMinutes = duration
+                )
+            )
+        }
+        return true
+    }
+
+    fun restoreFromJson(
+        rawJson: String,
+        onComplete: (Result<String>) -> Unit
+    ) {
+        viewModelScope.launch {
+            val result = runCatching {
+                val root = org.json.JSONObject(rawJson)
+                if (!root.has("subjects") && !root.has("attendanceLogs")) {
+                    throw IllegalArgumentException("Invalid backup file: missing subjects or attendanceLogs.")
+                }
+
+                val semesterStr = root.optString("semesterType", SemesterType.ODD.name)
+                runCatching { SemesterType.valueOf(semesterStr) }.getOrNull()?.let {
+                    semesterTypeFlow.value = it
+                }
+
+                val lunchStart = root.optInt("lunchStartMinutes", lunchStartMinutesFlow.value)
+                val lunchEnd = root.optInt("lunchEndMinutes", lunchEndMinutesFlow.value)
+                if (lunchEnd > lunchStart) {
+                    lunchStartMinutesFlow.value = lunchStart
+                    lunchEndMinutesFlow.value = lunchEnd
+                }
+
+                val subjectsArray = root.optJSONArray("subjects") ?: org.json.JSONArray()
+                val subjectIdMap = mutableMapOf<Long, Long>()
+
+                for (i in 0 until subjectsArray.length()) {
+                    val obj = subjectsArray.getJSONObject(i)
+                    val oldId = obj.optLong("id", -1L)
+                    val name = obj.optString("name", "").trim()
+                    if (name.isEmpty()) continue
+
+                    val insertedId = repository.addSubject(
+                        SubjectEntity(
+                            name = name,
+                            code = obj.optString("code", ""),
+                            roomLocation = obj.optString("roomLocation", ""),
+                            targetPercentage = 75.0,
+                            isLab = obj.optBoolean("isLab", false),
+                            mst1Marks = if (obj.has("mst1Marks") && !obj.isNull("mst1Marks")) obj.getDouble("mst1Marks") else null,
+                            mst2Marks = if (obj.has("mst2Marks") && !obj.isNull("mst2Marks")) obj.getDouble("mst2Marks") else null,
+                            quiz1Marks = if (obj.has("quiz1Marks") && !obj.isNull("quiz1Marks")) obj.getDouble("quiz1Marks") else null,
+                            quiz2Marks = if (obj.has("quiz2Marks") && !obj.isNull("quiz2Marks")) obj.getDouble("quiz2Marks") else null,
+                            assignmentMarks = if (obj.has("assignmentMarks") && !obj.isNull("assignmentMarks")) obj.getDouble("assignmentMarks") else null
+                        )
+                    )
+                    if (oldId != -1L) {
+                        subjectIdMap[oldId] = insertedId
+                    }
+                }
+
+                val logsArray = root.optJSONArray("attendanceLogs") ?: org.json.JSONArray()
+                var restoredLogs = 0
+                for (i in 0 until logsArray.length()) {
+                    val obj = logsArray.getJSONObject(i)
+                    val mappedSubjectId = subjectIdMap[obj.optLong("subjectId", -1L)] ?: continue
+                    val status = runCatching {
+                        AttendanceStatus.valueOf(obj.optString("status", AttendanceStatus.PRESENT.name))
+                    }.getOrDefault(AttendanceStatus.PRESENT)
+
+                    repository.recordAttendance(
+                        subjectId = mappedSubjectId,
+                        epochDay = obj.optLong("epochDay", LocalDate.now().toEpochDay()),
+                        status = status,
+                        note = obj.optString("note", "")
+                    )
+                    restoredLogs++
+                }
+
+                "Restored ${subjectIdMap.size} subject(s) and $restoredLogs log(s)."
+            }
+            onComplete(result)
+        }
+    }
 }

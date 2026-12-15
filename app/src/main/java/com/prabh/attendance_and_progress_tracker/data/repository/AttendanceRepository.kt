@@ -72,4 +72,12 @@ class AttendanceRepository(private val dao: AttendanceDao) {
     suspend fun addTimetableSlot(slot: TimetableEntity): Long = dao.insertTimetableSlot(slot)
     suspend fun addMstExam(exam: MstExamEntity): Long = dao.insertMstExam(exam)
     suspend fun hasExamOnDate(epochDay: Long): Boolean = dao.getExamsOnDate(epochDay).isNotEmpty()
+
+    suspend fun updateTimetableSlot(slot: TimetableEntity){
+        dao.updateTimetableSlot(slot)
+    }
+
+    suspend fun deleteTimetableSlot(slot: TimetableEntity){
+        dao.deleteTimetableSlot(slot)
+    }
 }
