@@ -102,6 +102,30 @@ fun SubjectDetailScreen(
     } else {
         (bonusAttended.toDouble() / bonusConducted.toDouble()) * 100.0
     }
+    val targetPercent = subject.targetPercentage.toDouble()
+    val targetRatio = targetPercent / 100.0
+
+    val safeBunks = if (bonusConducted == 0 || bonusPercentage < targetPercent){
+        0
+    } else {
+        kotlin.math.floor((bonusAttended - targetRatio * bonusConducted) / targetRatio)
+            .toInt()
+            .coerceAtLeast(0)
+    }
+
+    val classesNeeded = if (bonusConducted == 0 || bonusPercentage >= targetPercent){
+        0
+    }else {
+        kotlin.math.ceil((targetRatio * bonusConducted - bonusAttended) / (1.0 -targetRatio))
+            .toInt()
+            .coerceAtLeast(0)
+    }
+
+    val bunkStatusText = when {
+        bonusConducted == 0 -> "No classes conducted yet."
+        bonusPercentage >= targetPercent -> "Safe to bunk $safeBunks lecture(s) while staying >= ${subject.targetPercentage}%."
+        else -> "Attend next $classesNeeded lecture(s) in a row to reach ${subject.targetPercentage}%"
+    }
 
     var mst1 by remember(subject.id) { mutableStateOf(subject.mst1Marks?.toString() ?: "") }
     var mst2 by remember(subject.id) { mutableStateOf(subject.mst2Marks?.toString() ?: "") }
@@ -268,6 +292,12 @@ fun SubjectDetailScreen(
                             text = "Exact without bonus: ${item.exactAttendedClasses}/${item.exactConductedClasses}",
                             style = MaterialTheme.typography.bodySmall,
                             color = TextSecondaryDark
+                        )
+                        Text(
+                            text = bunkStatusText,
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (bonusPercentage >= targetPercent) SafeGreen else DangerRed
                         )
                     }
                 }
