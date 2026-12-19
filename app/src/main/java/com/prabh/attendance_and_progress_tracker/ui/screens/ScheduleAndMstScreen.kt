@@ -63,7 +63,8 @@ import java.time.LocalDate
 fun ScheduleAndMstScreen(
     viewModel: AttendanceViewModel,
     onOpenWeeklyGrid: () -> Unit,
-    onBack: () -> Unit
+    onBack: () -> Unit,
+    onShowMessage: (String) -> Unit = {}
 ) {
     val context = LocalContext.current
     val keyboardController = LocalSoftwareKeyboardController.current
@@ -143,6 +144,7 @@ fun ScheduleAndMstScreen(
                 stream.write(viewModel.buildBackupJson().toByteArray(Charsets.UTF_8))
             }
             statusText = "Backup exported successfully."
+            onShowMessage("Exported JSON backup.")
         }
     }
 
@@ -157,8 +159,10 @@ fun ScheduleAndMstScreen(
                 pendingRestoreJson = content
             } else {
                 statusText = "Selected backup file is empty."
+                onShowMessage("Import failed: selected backup file is empty.")
             }
         }
+
     }
 
     Scaffold(
