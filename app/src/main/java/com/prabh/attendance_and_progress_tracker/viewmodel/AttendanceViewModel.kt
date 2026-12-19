@@ -598,4 +598,32 @@ class AttendanceViewModel(
                 newStart < existingEnd && newEnd > existingStart
             }
     }
+
+    fun logRetroactiveAttendance(
+        subjectId: Long,
+        epochDay: Long,
+        status: AttendanceStatus,
+        note: String,
+        isMstBenefit: Boolean = false
+    ): Boolean {
+        val todayEpochDay = java.time.LocalDate.now().toEpochDay()
+        if (epochDay > todayEpochDay) return false
+
+        val alreadyLogged = uiState.value.allLogs.any {
+            it.subjectId == subjectId && it.epochDay == epochDay
+        }
+        if (alreadyLogged) return false
+
+        val cleanNote = note.trim().ifBlank { "Retroactive entry" }
+        viewModelScope.launch {
+            repository.recordAttendance(
+                subjectId = subjectId,
+                epochDay = epochDay,
+                status = status,
+                isMstBenefit = isMstBenefit,
+                note = cleanNote
+            )
+        }
+        return true
+    }
 }
