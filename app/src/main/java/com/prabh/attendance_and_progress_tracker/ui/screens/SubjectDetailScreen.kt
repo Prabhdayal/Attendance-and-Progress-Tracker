@@ -129,6 +129,36 @@ fun SubjectDetailScreen(
         else -> "Attend next $classesNeeded lecture(s) in a row to reach ${subject.targetPercentage}%."
     }
 
+    val rawConducted = item.exactConductedClasses
+    val rawAttended = item.exactAttendedClasses
+    val rawPercentage = if (rawConducted == 0) {
+        100.0
+    } else {
+        (rawAttended.toDouble() / rawConducted.toDouble()) * 100.0
+    }
+
+    val rawSafeBunks = if (rawConducted == 0 || rawPercentage < targetPercent) {
+        0
+    } else {
+        kotlin.math.floor((rawAttended - targetRatio * rawConducted) / targetRatio)
+            .toInt()
+            .coerceAtLeast(0)
+    }
+
+    val rawClassesNeeded = if (rawConducted == 0 || rawPercentage >= targetPercent) {
+        0
+    } else {
+        kotlin.math.ceil((targetRatio * rawConducted - rawAttended) / (1.0 - targetRatio))
+            .toInt()
+            .coerceAtLeast(0)
+    }
+
+    val rawBunkText = when {
+        rawConducted == 0 -> "No-bonus: no classes logged yet."
+        rawPercentage >= targetPercent -> "No-bonus: safe to bunk $rawSafeBunks lecture(s)."
+        else -> "No-bonus: need $rawClassesNeeded consecutive lecture(s)."
+    }
+
     var mst1 by remember(subject.id) { mutableStateOf(subject.mst1Marks?.toString() ?: "") }
     var mst2 by remember(subject.id) { mutableStateOf(subject.mst2Marks?.toString() ?: "") }
     var quiz1 by remember(subject.id) { mutableStateOf(subject.quiz1Marks?.toString() ?: "") }
@@ -307,6 +337,11 @@ fun SubjectDetailScreen(
                             style = MaterialTheme.typography.bodyMedium,
                             fontWeight = FontWeight.SemiBold,
                             color = if (bonusPercentage >= targetPercent) SafeGreen else DangerRed
+                        )
+                        Text(
+                            text = rawBunkText,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = TextSecondaryDark
                         )
                     }
                 }
