@@ -51,6 +51,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import com.prabh.attendance_and_progress_tracker.data.local.AttendanceStatus
 import com.prabh.attendance_and_progress_tracker.data.local.TimetableEntity
 import com.prabh.attendance_and_progress_tracker.domain.SemesterType
 import com.prabh.attendance_and_progress_tracker.ui.theme.BackgroundDark
@@ -63,6 +64,7 @@ import com.prabh.attendance_and_progress_tracker.ui.theme.TextSecondaryDark
 import com.prabh.attendance_and_progress_tracker.viewmodel.AttendanceViewModel
 import java.time.DayOfWeek
 import java.time.LocalDate
+import java.time.format.DateTimeFormatter
 import java.util.Locale
 
 private fun sanitizeDecimalInput(raw: String): String = buildString {
@@ -105,7 +107,7 @@ fun SubjectDetailScreen(
     val targetPercent = subject.targetPercentage.toDouble()
     val targetRatio = targetPercent / 100.0
 
-    val safeBunks = if (bonusConducted == 0 || bonusPercentage < targetPercent){
+    val safeBunks = if (bonusConducted == 0 || bonusPercentage < targetPercent) {
         0
     } else {
         kotlin.math.floor((bonusAttended - targetRatio * bonusConducted) / targetRatio)
@@ -113,10 +115,10 @@ fun SubjectDetailScreen(
             .coerceAtLeast(0)
     }
 
-    val classesNeeded = if (bonusConducted == 0 || bonusPercentage >= targetPercent){
+    val classesNeeded = if (bonusConducted == 0 || bonusPercentage >= targetPercent) {
         0
-    }else {
-        kotlin.math.ceil((targetRatio * bonusConducted - bonusAttended) / (1.0 -targetRatio))
+    } else {
+        kotlin.math.ceil((targetRatio * bonusConducted - bonusAttended) / (1.0 - targetRatio))
             .toInt()
             .coerceAtLeast(0)
     }
@@ -124,7 +126,7 @@ fun SubjectDetailScreen(
     val bunkStatusText = when {
         bonusConducted == 0 -> "No classes conducted yet."
         bonusPercentage >= targetPercent -> "Safe to bunk $safeBunks lecture(s) while staying >= ${subject.targetPercentage}%."
-        else -> "Attend next $classesNeeded lecture(s) in a row to reach ${subject.targetPercentage}%"
+        else -> "Attend next $classesNeeded lecture(s) in a row to reach ${subject.targetPercentage}%."
     }
 
     var mst1 by remember(subject.id) { mutableStateOf(subject.mst1Marks?.toString() ?: "") }
@@ -149,6 +151,13 @@ fun SubjectDetailScreen(
     // MST 2 marks are only allowed once MST 1 marks are entered
     val mst1Entered = mst1.trim().toDoubleOrNull() != null
     val effectiveMst2 = if (mst1Entered) mst2.toDoubleOrNull() else null
+
+    val today = remember { LocalDate.now() }
+    var retroDate by remember(subject.id) { mutableStateOf(today.minusDays(1)) }
+    var retroStatus by remember(subject.id) { mutableStateOf(AttendanceStatus.PRESENT) }
+    var retroNote by remember(subject.id) { mutableStateOf("") }
+    var retroFeedback by remember { mutableStateOf("") }
+    var showRetroConfirmDialog by remember { mutableStateOf(false) }
 
     val resetSlotForm = {
         editingSlot = null
@@ -690,6 +699,96 @@ fun SubjectDetailScreen(
                 }
             }
 
+            // --- Retroactive Attendance Card ---
+            item {
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(14.dp),
+                    colors = CardDefaults.cardColors(containerColor = SurfaceDark)
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Text(
+                            text = "Retroactive Attendance (Locked Audit)",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = TextPrimaryDark
+                        )
+                        Text(
+                            text = "Backdated logs are permanent once saved. Select a past date (up to today).",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = TextSecondaryDark
+                        )
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            OutlinedButton(
+                                onClick = {
+                                    retroDate = retroDate.minusDays(1)
+                                    retroFeedback = ""
+                                }
+                            ) { Text("-1d") }
+
+                            Text(
+                                text = retroDate.format(DateTimeFormatter.ISO_LOCAL_DATE),
+                                color = TextPrimaryDark,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.weight(1f)
+                            )
+
+                            OutlinedButton(
+                                enabled = retroDate.isBefore(today),
+                                onClick = {
+                                    retroDate = retroDate.plusDays(1)
+                                    retroFeedback = ""
+                                }
+                            ) { Text("+1d") }
+                        }
+
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            FilterChip(
+                                selected = retroStatus == AttendanceStatus.PRESENT,
+                                onClick = { retroStatus = AttendanceStatus.PRESENT },
+                                label = { Text("PRESENT") }
+                            )
+                            FilterChip(
+                                selected = retroStatus == AttendanceStatus.ABSENT,
+                                onClick = { retroStatus = AttendanceStatus.ABSENT },
+                                label = { Text("ABSENT") }
+                            )
+                        }
+
+                        OutlinedTextField(
+                            value = retroNote,
+                            onValueChange = { retroNote = it },
+                            label = { Text("Reason / note (optional)") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+
+                        Button(
+                            onClick = { showRetroConfirmDialog = true },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text("Log Past Attendance")
+                        }
+
+                        if (retroFeedback.isNotEmpty()) {
+                            Text(
+                                text = retroFeedback,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = if (retroFeedback.startsWith("Blocked")) DangerRed else SafeGreen
+                            )
+                        }
+                    }
+                }
+            }
+
             // --- Immutable Attendance History ---
             item {
                 Text(
@@ -737,6 +836,48 @@ fun SubjectDetailScreen(
                 }
             }
         }
+    }
+
+    if (showRetroConfirmDialog) {
+        AlertDialog(
+            onDismissRequest = { showRetroConfirmDialog = false },
+            containerColor = SurfaceDark,
+            title = { Text("Confirm Retroactive Entry?", color = TextPrimaryDark) },
+            text = {
+                Text(
+                    text = "Save ${retroStatus.name} for ${subject.name} on $retroDate as LOCKED?",
+                    color = TextSecondaryDark
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showRetroConfirmDialog = false
+                        val statusAtSave = retroStatus
+                        val dateAtSave = retroDate
+                        val saved = viewModel.logRetroactiveAttendance(
+                            subjectId = subject.id,
+                            epochDay = dateAtSave.toEpochDay(),
+                            status = statusAtSave,
+                            note = retroNote
+                        )
+                        retroFeedback = if (saved) {
+                            retroNote = ""
+                            "Saved locked ${statusAtSave.name} log for $dateAtSave."
+                        } else {
+                            "Blocked: Duplicate date or future date."
+                        }
+                    }
+                ) {
+                    Text("Confirm & Lock")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showRetroConfirmDialog = false }) {
+                    Text("Cancel", color = TextSecondaryDark)
+                }
+            }
+        )
     }
 
     if (showDeleteSubjectDialog) {
