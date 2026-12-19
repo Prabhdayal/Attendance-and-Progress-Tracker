@@ -110,7 +110,7 @@ fun SubjectDetailScreen(
     var assignment by remember(subject.id) { mutableStateOf(subject.assignmentMarks?.toString() ?: "") }
     var marksSavedMessage by remember { mutableStateOf("") }
 
-    var use12Hour by remember { mutableStateOf(true) }
+    val use12Hour by viewModel.use12HourClock.collectAsState()
     var isPm by remember { mutableStateOf(false) }
     var selectedDay by remember { mutableIntStateOf(1) } // 1 = Mon .. 5 = Fri
     var startHour by remember { mutableStateOf("09") }
@@ -170,7 +170,7 @@ fun SubjectDetailScreen(
                 slotStatusMessage = "Updated ${DayOfWeek.of(selectedDay).name} • Lec $selectedLecture"
                 resetSlotForm()
             } else {
-                slotStatusMessage = "Blocked: Check Mon-Fri day, Lec 1-8, lunch (01:35 PM - 02:30 PM), or lab span."
+                slotStatusMessage = "Blocked: Check Mon-Fri day, Lec 1-8, lunch, lab span, or slot collision."
             }
         } else {
             val added = viewModel.addLectureSlot(
@@ -184,7 +184,7 @@ fun SubjectDetailScreen(
             slotStatusMessage = if (added) {
                 "Added ${DayOfWeek.of(selectedDay).name} • Lec $selectedLecture"
             } else {
-                "Blocked: Check Mon-Fri day, Lec 1-8, lunch (01:35 PM - 02:30 PM), or lab span."
+                "Blocked: Check Mon-Fri day, Lec 1-8, lunch, lab span, or slot collision."
             }
         }
     }
@@ -419,9 +419,10 @@ fun SubjectDetailScreen(
                             FilterChip(
                                 selected = use12Hour,
                                 onClick = {
+                                    val nextUse12Hour = !use12Hour
                                     val currentMins = toMinutesOfDay(startHour, startMinute, use12Hour, isPm)
-                                    use12Hour = !use12Hour
-                                    val (h, m, pm) = splitMinutesToFields(currentMins, use12Hour)
+                                    viewModel.setUse12HourClock(nextUse12Hour)
+                                    val (h, m, pm) = splitMinutesToFields(currentMins, nextUse12Hour)
                                     startHour = h
                                     startMinute = m
                                     isPm = pm

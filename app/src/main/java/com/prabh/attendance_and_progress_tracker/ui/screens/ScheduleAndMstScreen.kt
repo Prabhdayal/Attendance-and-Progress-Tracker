@@ -62,6 +62,7 @@ import java.time.LocalDate
 @Composable
 fun ScheduleAndMstScreen(
     viewModel: AttendanceViewModel,
+    onOpenWeeklyGrid: () -> Unit,
     onBack: () -> Unit
 ) {
     val context = LocalContext.current
@@ -332,6 +333,12 @@ fun ScheduleAndMstScreen(
             item {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedButton(
+                        onClick = onOpenWeeklyGrid,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("Open Weekly Grid (Mon–Fri)")
+                    }
+                    OutlinedButton(
                         onClick = {
                             exportLauncher.launch("attendance_backup_${LocalDate.now()}.json")
                         },
@@ -393,7 +400,7 @@ fun ScheduleAndMstScreen(
             title = { Text("Restore Backup?", color = TextPrimaryDark) },
             text = {
                 Text(
-                    text = "This will import subjects, marks, and attendance logs from the selected JSON backup.",
+                    text = "This will import subjects, marks, timetable slots, MST exams, semester settings, and attendance logs from the selected JSON backup.",
                     color = TextSecondaryDark
                 )
             },

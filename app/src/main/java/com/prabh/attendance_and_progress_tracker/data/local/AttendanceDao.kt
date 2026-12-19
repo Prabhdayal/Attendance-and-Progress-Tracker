@@ -76,4 +76,13 @@ interface AttendanceDao{
 
     @Delete
     suspend fun deleteSubject(subject: SubjectEntity)
+
+    @Query("DELETE FROM attendance_logs WHERE subjectId = :subjectId")
+    suspend fun deleteLogsForSubject(subjectId: Long)
+
+    @Query("DELETE FROM timetable WHERE subjectId = :subjectId")
+    suspend fun deleteSlotsForSubject(subjectId: Long)
+
+    @Query("DELETE FROM mst_exams WHERE subjectId = :subjectId")
+    suspend fun deleteMstExamsForSubject(subjectId: Long)
 }
