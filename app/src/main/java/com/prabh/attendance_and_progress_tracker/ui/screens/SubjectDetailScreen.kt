@@ -170,7 +170,7 @@ fun SubjectDetailScreen(
                 slotStatusMessage = "Updated ${DayOfWeek.of(selectedDay).name} • Lec $selectedLecture"
                 resetSlotForm()
             } else {
-                slotStatusMessage = "Blocked: Check Mon-Fri day, Lec 1-8, lunch (01:35 PM - 02:30 PM), or lab span."
+                slotStatusMessage = "Blocked: Check Mon-Fri day, Lec 1-8, lunch, lab span, or slot collision."
             }
         } else {
             val added = viewModel.addLectureSlot(
@@ -184,7 +184,7 @@ fun SubjectDetailScreen(
             slotStatusMessage = if (added) {
                 "Added ${DayOfWeek.of(selectedDay).name} • Lec $selectedLecture"
             } else {
-                "Blocked: Check Mon-Fri day, Lec 1-8, lunch (01:35 PM - 02:30 PM), or lab span."
+                "Blocked: Check Mon-Fri day, Lec 1-8, lunch, lab span, or slot collision."
             }
         }
     }

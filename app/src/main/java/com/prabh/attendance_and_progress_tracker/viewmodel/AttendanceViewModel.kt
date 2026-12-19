@@ -499,6 +499,7 @@ class AttendanceViewModel(
         startMinutesOfDay: Int = defaultMinutesForLecture(lectureNumber),
         durationMinutes: Int = if (isLab) 110 else 55
     ): Boolean {
+        if (hasSlotCollision(dayOfWeek, startMinutesOfDay, durationMinutes)) return false
         if (dayOfWeek !in 1..5 || lectureNumber !in 1..8) return false
         if (isLab && lectureNumber == 5) return false
 
@@ -535,6 +536,7 @@ class AttendanceViewModel(
         roomLocation: String,
         startMinutesOfDay: Int
     ): Boolean {
+
         if (dayOfWeek !in 1..5 || lectureNumber !in 1..8) return false
         val duration = if (existing.durationMinutes == 110) 110 else 55
         if (duration == 110 && lectureNumber == 5) return false
@@ -543,6 +545,13 @@ class AttendanceViewModel(
         val lunchStart = lunchStartMinutesFlow.value
         val lunchEnd = lunchEndMinutesFlow.value
         if (startMinutesOfDay < lunchEnd && endMinutes > lunchStart) return false
+
+        if (
+            hasSlotCollision(
+                dayOfWeek = dayOfWeek,
+                startMinutesOfDay = startMinutesOfDay,
+                durationMinutes = duration,
+                ignoreSlotId = existing.id)) return false
 
         viewModelScope.launch {
             repository.updateTimetableSlot(
@@ -569,5 +578,24 @@ class AttendanceViewModel(
             }
             throw IllegalArgumentException("Unknown ViewModel class")
         }
+    }
+
+    private fun hasSlotCollision(
+        dayOfWeek: Int,
+        startMinutesOfDay: Int,
+        durationMinutes: Int,
+        ignoreSlotId: Long? = null
+    ): Boolean {
+        val newStart = startMinutesOfDay
+        val newEnd = startMinutesOfDay + durationMinutes
+
+        return uiState.value.timetableSlots
+            .asSequence()
+            .filter { it.id != ignoreSlotId && it.dayOfWeek == dayOfWeek }
+            .any { existing ->
+                val existingStart = existing.startMinutesOfDay
+                val existingEnd = existingStart + existing.durationMinutes
+                newStart < existingEnd && newEnd > existingStart
+            }
     }
 }

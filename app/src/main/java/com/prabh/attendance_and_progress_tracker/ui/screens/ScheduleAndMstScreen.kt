@@ -62,6 +62,7 @@ import java.time.LocalDate
 @Composable
 fun ScheduleAndMstScreen(
     viewModel: AttendanceViewModel,
+    onOpenWeeklyGrid: () -> Unit,
     onBack: () -> Unit
 ) {
     val context = LocalContext.current
@@ -331,6 +332,12 @@ fun ScheduleAndMstScreen(
             // --- Export & Import Backup ---
             item {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(
+                        onClick = onOpenWeeklyGrid,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("Open Weekly Grid (Mon–Fri)")
+                    }
                     OutlinedButton(
                         onClick = {
                             exportLauncher.launch("attendance_backup_${LocalDate.now()}.json")

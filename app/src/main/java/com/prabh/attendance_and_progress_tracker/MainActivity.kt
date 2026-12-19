@@ -9,13 +9,16 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
+import androidx.navigation.compose.rememberNavController
 import com.prabh.attendance_and_progress_tracker.data.local.AppPreferences
 import com.prabh.attendance_and_progress_tracker.data.local.AttendanceDatabase
 import com.prabh.attendance_and_progress_tracker.data.repository.AttendanceRepository
 import com.prabh.attendance_and_progress_tracker.ui.screens.DashboardScreen
 import com.prabh.attendance_and_progress_tracker.ui.screens.ScheduleAndMstScreen
 import com.prabh.attendance_and_progress_tracker.ui.screens.SubjectDetailScreen
+import com.prabh.attendance_and_progress_tracker.ui.screens.WeeklyTimetableScreen
 import com.prabh.attendance_and_progress_tracker.ui.theme.AttendanceAndProgressTrackerTheme
 import com.prabh.attendance_and_progress_tracker.viewmodel.AttendanceViewModel
 
@@ -33,12 +36,19 @@ class MainActivity : ComponentActivity() {
                 factory = AttendanceViewModel.Factory(repository, appPreferences)
             )
             AttendanceAndProgressTrackerTheme {
-                val navController = androidx.navigation.compose.rememberNavController()
+                val navController = rememberNavController()
 
-                androidx.navigation.compose.NavHost(
+                NavHost(
                     navController = navController,
                     startDestination = "dashboard"
                 ) {
+                    composable("weekly_grid") {
+                        WeeklyTimetableScreen(
+                            viewModel = viewModel,
+                            onSubjectClick = { id -> navController.navigate("subject/$id") },
+                            onBack = { navController.popBackStack() }
+                        )
+                    }
                     composable("dashboard") {
                         DashboardScreen(
                             viewModel = viewModel,
@@ -57,6 +67,7 @@ class MainActivity : ComponentActivity() {
                     composable("schedule_mst") {
                         ScheduleAndMstScreen(
                             viewModel = viewModel,
+                            onOpenWeeklyGrid = { navController.navigate("weekly_grid") },
                             onBack = { navController.popBackStack() }
                         )
                     }
