@@ -393,7 +393,7 @@ fun ScheduleAndMstScreen(
             title = { Text("Restore Backup?", color = TextPrimaryDark) },
             text = {
                 Text(
-                    text = "This will import subjects, marks, and attendance logs from the selected JSON backup.",
+                    text = "This will import subjects, marks, timetable slots, MST exams, semester settings, and attendance logs from the selected JSON backup.",
                     color = TextSecondaryDark
                 )
             },

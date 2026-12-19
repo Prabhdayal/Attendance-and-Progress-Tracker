@@ -4,20 +4,18 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.lifecycle.viewmodel.compose.viewModel
-import androidx.navigation.compose.composable
-import com.prabh.attendance_and_progress_tracker.ui.screens.ScheduleAndMstScreen
-import com.prabh.attendance_and_progress_tracker.ui.screens.SubjectDetailScreen
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.tooling.preview.Preview
+import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.navigation.compose.composable
+import com.prabh.attendance_and_progress_tracker.data.local.AppPreferences
 import com.prabh.attendance_and_progress_tracker.data.local.AttendanceDatabase
 import com.prabh.attendance_and_progress_tracker.data.repository.AttendanceRepository
 import com.prabh.attendance_and_progress_tracker.ui.screens.DashboardScreen
+import com.prabh.attendance_and_progress_tracker.ui.screens.ScheduleAndMstScreen
+import com.prabh.attendance_and_progress_tracker.ui.screens.SubjectDetailScreen
 import com.prabh.attendance_and_progress_tracker.ui.theme.AttendanceAndProgressTrackerTheme
 import com.prabh.attendance_and_progress_tracker.viewmodel.AttendanceViewModel
 
@@ -28,9 +26,11 @@ class MainActivity : ComponentActivity() {
 
         val database = AttendanceDatabase.getInstance(applicationContext)
         val repository = AttendanceRepository(database.attendanceDao())
+        val appPreferences = AppPreferences(applicationContext)
+
         setContent {
             val viewModel: AttendanceViewModel = viewModel(
-                factory = AttendanceViewModel.Factory(repository)
+                factory = AttendanceViewModel.Factory(repository, appPreferences)
             )
             AttendanceAndProgressTrackerTheme {
                 val navController = androidx.navigation.compose.rememberNavController()

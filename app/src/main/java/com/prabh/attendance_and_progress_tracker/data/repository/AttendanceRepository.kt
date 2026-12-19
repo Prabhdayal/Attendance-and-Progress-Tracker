@@ -84,4 +84,11 @@ class AttendanceRepository(private val dao: AttendanceDao) {
     suspend fun deleteSubject(subject: SubjectEntity){
         dao.deleteSubject(subject)
     }
+
+    suspend fun deleteSubjectCascade(subject: SubjectEntity) {
+        dao.deleteLogsForSubject(subjectId = subject.id)
+        dao.deleteSlotsForSubject(subjectId = subject.id)
+        dao.deleteMstExamsForSubject(subjectId = subject.id)
+        dao.deleteSubject(subject)
+    }
 }
