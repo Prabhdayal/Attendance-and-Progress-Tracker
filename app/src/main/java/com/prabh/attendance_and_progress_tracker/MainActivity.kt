@@ -1,9 +1,13 @@
 package com.prabh.attendance_and_progress_tracker
 
+import android.Manifest
+import android.content.pm.PackageManager
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
@@ -16,7 +20,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.tooling.preview.Preview
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
@@ -24,13 +30,16 @@ import androidx.navigation.compose.rememberNavController
 import com.prabh.attendance_and_progress_tracker.data.local.AppPreferences
 import com.prabh.attendance_and_progress_tracker.data.local.AttendanceDatabase
 import com.prabh.attendance_and_progress_tracker.data.repository.AttendanceRepository
+import com.prabh.attendance_and_progress_tracker.ui.screens.CalendarScreen
 import com.prabh.attendance_and_progress_tracker.ui.screens.DashboardScreen
 import com.prabh.attendance_and_progress_tracker.ui.screens.ScheduleAndMstScreen
 import com.prabh.attendance_and_progress_tracker.ui.screens.SubjectDetailScreen
 import com.prabh.attendance_and_progress_tracker.ui.screens.WeeklyTimetableScreen
 import com.prabh.attendance_and_progress_tracker.ui.theme.AttendanceAndProgressTrackerTheme
 import com.prabh.attendance_and_progress_tracker.ui.theme.BackgroundDark
+import com.prabh.attendance_and_progress_tracker.util.loadDeviceCalendarHolidayEpochDays
 import com.prabh.attendance_and_progress_tracker.viewmodel.AttendanceViewModel
+import java.time.YearMonth
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -39,12 +48,27 @@ class MainActivity : ComponentActivity() {
 
         val database = AttendanceDatabase.getInstance(applicationContext)
         val repository = AttendanceRepository(database.attendanceDao())
+        val holidayDao = database.holidayDao()
         val appPreferences = AppPreferences(applicationContext)
 
         setContent {
+            val context = LocalContext.current
             val viewModel: AttendanceViewModel = viewModel(
-                factory = AttendanceViewModel.Factory(repository, appPreferences)
+                factory = AttendanceViewModel.Factory(repository, holidayDao, appPreferences)
             )
+            var deviceHolidayEpochDays by remember { mutableStateOf<Set<Long>>(emptySet()) }
+
+            val calendarPermissionLauncher = rememberLauncherForActivityResult(
+                contract = ActivityResultContracts.RequestPermission()
+            ) { granted ->
+                if (granted) {
+                    deviceHolidayEpochDays = loadDeviceCalendarHolidayEpochDays(
+                        context = context,
+                        month = YearMonth.now()
+                    )
+                }
+            }
+
             AttendanceAndProgressTrackerTheme {
                 val navController = rememberNavController()
                 val snackbarHostState = remember { SnackbarHostState() }
@@ -72,11 +96,33 @@ class MainActivity : ComponentActivity() {
                                 onBack = { navController.popBackStack() }
                             )
                         }
+                        composable("calendar") {
+                            CalendarScreen(
+                                viewModel = viewModel,
+                                onBack = { navController.popBackStack() },
+                                deviceHolidayEpochDays = deviceHolidayEpochDays,
+                                onRequestCalendarSync = {
+                                    val hasPermission = ContextCompat.checkSelfPermission(
+                                        context,
+                                        Manifest.permission.READ_CALENDAR
+                                    ) == PackageManager.PERMISSION_GRANTED
+                                    if (hasPermission) {
+                                        deviceHolidayEpochDays = loadDeviceCalendarHolidayEpochDays(
+                                            context = context,
+                                            month = YearMonth.now()
+                                        )
+                                    } else {
+                                        calendarPermissionLauncher.launch(Manifest.permission.READ_CALENDAR)
+                                    }
+                                }
+                            )
+                        }
                         composable("dashboard") {
                             DashboardScreen(
                                 viewModel = viewModel,
                                 onSubjectClick = { id -> navController.navigate("subject/$id") },
-                                onOpenScheduleAndMst = { navController.navigate("schedule_mst") }
+                                onOpenScheduleAndMst = { navController.navigate("schedule_mst") },
+                                onOpenCalendar = { navController.navigate("calendar") }
                             )
                         }
                         composable("subject/{id}") { backStackEntry ->
@@ -91,7 +137,8 @@ class MainActivity : ComponentActivity() {
                             ScheduleAndMstScreen(
                                 viewModel = viewModel,
                                 onOpenWeeklyGrid = { navController.navigate("weekly_grid") },
-                                onBack = { navController.popBackStack() }
+                                onBack = { navController.popBackStack() },
+                                onShowMessage = { snackbarMessage = it }
                             )
                         }
                     }

@@ -6,6 +6,8 @@ import androidx.lifecycle.viewModelScope
 import com.prabh.attendance_and_progress_tracker.data.local.AppPreferences
 import com.prabh.attendance_and_progress_tracker.data.local.AttendanceLogEntity
 import com.prabh.attendance_and_progress_tracker.data.local.AttendanceStatus
+import com.prabh.attendance_and_progress_tracker.data.local.HolidayDao
+import com.prabh.attendance_and_progress_tracker.data.local.HolidayEntity
 import com.prabh.attendance_and_progress_tracker.data.local.MstExamEntity
 import com.prabh.attendance_and_progress_tracker.data.local.SubjectEntity
 import com.prabh.attendance_and_progress_tracker.data.local.TimetableEntity
@@ -40,6 +42,7 @@ data class AttendanceUiState(
     val allLogs: List<AttendanceLogEntity> = emptyList(),
     val timetableSlots: List<TimetableEntity> = emptyList(),
     val mstExams: List<MstExamEntity> = emptyList(),
+    val holidays: List<HolidayEntity> = emptyList(),
     val semesterNumber: Int = 5,
     val semesterType: SemesterType = SemesterType.ODD,
     val overallPercentage: Double = 100.0
@@ -47,6 +50,7 @@ data class AttendanceUiState(
 
 class AttendanceViewModel(
     private val repository: AttendanceRepository,
+    private val holidayDao: HolidayDao,
     private val preferences: AppPreferences
 ) : ViewModel() {
 
@@ -68,13 +72,20 @@ class AttendanceViewModel(
         use12HourClockFlow.value = enabled
     }
 
+    fun selectSemester(semesterNumber: Int) {
+        setSemesterNumber(semesterNumber)
+    }
+
     val uiState: StateFlow<AttendanceUiState> = combine(
-        repository.observeSubjects(),
-        repository.observeAllLogs(),
-        repository.observeAllSlots(),
-        repository.observeMstExams(),
-        semesterNumberFlow,
-        semesterTypeFlow
+        listOf(
+            repository.observeSubjects(),
+            repository.observeAllLogs(),
+            repository.observeAllSlots(),
+            repository.observeMstExams(),
+            holidayDao.observeAll(),
+            semesterNumberFlow,
+            semesterTypeFlow
+        )
     ) { values ->
         @Suppress("UNCHECKED_CAST")
         val subjects = values[0] as List<SubjectEntity>
@@ -84,8 +95,10 @@ class AttendanceViewModel(
         val slots = values[2] as List<TimetableEntity>
         @Suppress("UNCHECKED_CAST")
         val exams = values[3] as List<MstExamEntity>
-        val semesterNumber = values[4] as Int
-        val semesterType = values[5] as SemesterType
+        @Suppress("UNCHECKED_CAST")
+        val holidays = values[4] as List<HolidayEntity>
+        val semesterNumber = values[5] as Int
+        val semesterType = values[6] as SemesterType
 
         val today = LocalDate.now()
         val todayEpochDay = today.toEpochDay()
@@ -153,6 +166,7 @@ class AttendanceViewModel(
             allLogs = logs,
             timetableSlots = slots,
             mstExams = exams,
+            holidays = holidays,
             semesterNumber = semesterNumber,
             semesterType = semesterType,
             overallPercentage = overallPercent
@@ -169,6 +183,23 @@ class AttendanceViewModel(
             }
         )
     )
+
+    fun toggleHoliday(epochDay: Long, label: String = "Holiday") {
+        viewModelScope.launch {
+            val exists = uiState.value.holidays.any { it.epochDay == epochDay }
+            if (exists) {
+                holidayDao.deleteByEpochDay(epochDay)
+            } else {
+                holidayDao.upsert(
+                    HolidayEntity(
+                        epochDay = epochDay,
+                        label = label,
+                        isFromDeviceCalendar = false
+                    )
+                )
+            }
+        }
+    }
 
     fun setSemesterType(type: SemesterType) {
         val nextSem = if (type == SemesterType.EVEN) {
@@ -536,7 +567,6 @@ class AttendanceViewModel(
         roomLocation: String,
         startMinutesOfDay: Int
     ): Boolean {
-
         if (dayOfWeek !in 1..5 || lectureNumber !in 1..8) return false
         val duration = if (existing.durationMinutes == 110) 110 else 55
         if (duration == 110 && lectureNumber == 5) return false
@@ -551,7 +581,9 @@ class AttendanceViewModel(
                 dayOfWeek = dayOfWeek,
                 startMinutesOfDay = startMinutesOfDay,
                 durationMinutes = duration,
-                ignoreSlotId = existing.id)) return false
+                ignoreSlotId = existing.id
+            )
+        ) return false
 
         viewModelScope.launch {
             repository.updateTimetableSlot(
@@ -569,12 +601,13 @@ class AttendanceViewModel(
 
     class Factory(
         private val repository: AttendanceRepository,
+        private val holidayDao: HolidayDao,
         private val preferences: AppPreferences
     ) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T {
             if (modelClass.isAssignableFrom(AttendanceViewModel::class.java)) {
-                return AttendanceViewModel(repository, preferences) as T
+                return AttendanceViewModel(repository, holidayDao, preferences) as T
             }
             throw IllegalArgumentException("Unknown ViewModel class")
         }
@@ -606,7 +639,7 @@ class AttendanceViewModel(
         note: String,
         isMstBenefit: Boolean = false
     ): Boolean {
-        val todayEpochDay = java.time.LocalDate.now().toEpochDay()
+        val todayEpochDay = LocalDate.now().toEpochDay()
         if (epochDay > todayEpochDay) return false
 
         val alreadyLogged = uiState.value.allLogs.any {

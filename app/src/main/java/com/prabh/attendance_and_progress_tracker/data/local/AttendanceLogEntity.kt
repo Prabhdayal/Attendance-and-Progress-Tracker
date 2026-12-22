@@ -17,7 +17,7 @@ enum class AttendanceStatus {
         ForeignKey(
             entity = SubjectEntity::class,
             parentColumns = ["id"],
-            ["subjectId"],
+            childColumns = ["subjectId"],
             onDelete = ForeignKey.CASCADE
         )
     ],

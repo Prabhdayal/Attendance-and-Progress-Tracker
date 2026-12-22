@@ -6,6 +6,7 @@ import androidx.room.PrimaryKey
 data class SubjectEntity(
     @PrimaryKey(autoGenerate = true)
     val id: Long = 0L,
+    val colorHex: Long = 0xFF4F8EF7,
     val name: String,
     val code: String = "",
     val roomLocation: String = "",

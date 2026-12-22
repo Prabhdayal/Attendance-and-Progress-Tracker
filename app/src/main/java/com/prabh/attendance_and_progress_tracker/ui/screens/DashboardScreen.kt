@@ -1,29 +1,32 @@
 package com.prabh.attendance_and_progress_tracker.ui.screens
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.CalendarMonth
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
@@ -37,7 +40,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.prabh.attendance_and_progress_tracker.data.local.AttendanceStatus
-import com.prabh.attendance_and_progress_tracker.domain.SemesterType
 import com.prabh.attendance_and_progress_tracker.ui.components.AddSubjectDialog
 import com.prabh.attendance_and_progress_tracker.ui.components.SubjectCard
 import com.prabh.attendance_and_progress_tracker.ui.theme.AccentPrimary
@@ -55,10 +57,12 @@ import java.util.Locale
 fun DashboardScreen(
     viewModel: AttendanceViewModel,
     onSubjectClick: (Long) -> Unit = {},
-    onOpenScheduleAndMst: () -> Unit = {}
+    onOpenScheduleAndMst: () -> Unit = {},
+    onOpenCalendar: () -> Unit = {}
 ) {
     val state by viewModel.uiState.collectAsState()
     var showAddDialog by remember { mutableStateOf(false) }
+    var showSemesterDialog by remember { mutableStateOf(false) }
 
     val overallColor = when {
         state.overallPercentage >= 75.0 -> SafeGreen
@@ -81,8 +85,17 @@ fun DashboardScreen(
                     containerColor = BackgroundDark
                 ),
                 actions = {
-                    androidx.compose.material3.TextButton(onClick = onOpenScheduleAndMst) {
+                    TextButton(onClick = onOpenScheduleAndMst) {
                         Text("MST / Backup", color = AccentPrimary)
+                    }
+                },
+                navigationIcon = {
+                    IconButton(onClick = onOpenCalendar) {
+                        Icon(
+                            imageVector = Icons.Default.CalendarMonth,
+                            contentDescription = "Attendance Calendar",
+                            tint = TextPrimaryDark
+                        )
                     }
                 }
             )
@@ -113,7 +126,10 @@ fun DashboardScreen(
                     shape = RoundedCornerShape(14.dp),
                     colors = CardDefaults.cardColors(containerColor = SurfaceDark)
                 ) {
-                    Column(modifier = Modifier.padding(16.dp)) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
@@ -133,21 +149,21 @@ fun DashboardScreen(
                                 )
                             }
 
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                FilterChip(
-                                    selected = state.semesterType == SemesterType.ODD,
-                                    onClick = { viewModel.setSemesterType(SemesterType.ODD) },
-                                    label = { Text("Odd (+4)") }
-                                )
-                                FilterChip(
-                                    selected = state.semesterType == SemesterType.EVEN,
-                                    onClick = { viewModel.setSemesterType(SemesterType.EVEN) },
-                                    label = { Text("Even (+6)") }
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = MaterialTheme.colorScheme.surfaceVariant,
+                                modifier = Modifier.clickable { showSemesterDialog = true }
+                            ) {
+                                Text(
+                                    text = "Sem ${state.semesterNumber}",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = TextPrimaryDark,
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
                                 )
                             }
                         }
 
-                        Spacer(modifier = Modifier.height(6.dp))
                         Text(
                             text = "Target: 75.0% • ${state.subjects.size} subject(s) tracked",
                             style = MaterialTheme.typography.bodySmall,
@@ -189,14 +205,61 @@ fun DashboardScreen(
         }
     }
 
+    if (showSemesterDialog) {
+        AlertDialog(
+            onDismissRequest = { showSemesterDialog = false },
+            containerColor = SurfaceDark,
+            title = {
+                Text(
+                    text = "Select Semester",
+                    color = TextPrimaryDark,
+                    fontWeight = FontWeight.SemiBold
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    (1..12).forEach { sem ->
+                        val isSelected = sem == state.semesterNumber
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = if (isSelected) {
+                                AccentPrimary.copy(alpha = 0.2f)
+                            } else {
+                                MaterialTheme.colorScheme.surfaceVariant
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    viewModel.selectSemester(sem)
+                                    showSemesterDialog = false
+                                }
+                        ) {
+                            Text(
+                                text = "Semester $sem",
+                                color = if (isSelected) AccentPrimary else TextPrimaryDark,
+                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showSemesterDialog = false }) {
+                    Text("Close", color = AccentPrimary)
+                }
+            }
+        )
+    }
+
     if (showAddDialog) {
         AddSubjectDialog(
             onDismiss = { showAddDialog = false },
-            onConfirm = { name, code, roomLocation, isLab ->
+            onConfirm = { name, code, isLab ->
                 viewModel.addSubject(
                     name = name,
                     code = code,
-                    roomLocation = roomLocation,
+                    roomLocation = "",
                     isLab = isLab
                 )
             }

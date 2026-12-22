@@ -198,54 +198,7 @@ fun ScheduleAndMstScreen(
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             // --- Current Semester Number (1, 2, 3...) -> ODD (+4) / EVEN (+6) ---
-            item {
-                Card(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(14.dp),
-                    colors = CardDefaults.cardColors(containerColor = SurfaceDark)
-                ) {
-                    Column(
-                        modifier = Modifier.padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Text(
-                            text = "Current Semester",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.SemiBold,
-                            color = TextPrimaryDark
-                        )
-                        Text(
-                            text = "Odd semesters (1, 3, 5...) add +4 lectures; Even semesters (2, 4, 6...) add +6 lectures on subject detail.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = TextSecondaryDark
-                        )
-                        OutlinedTextField(
-                            value = semesterInput,
-                            onValueChange = { semesterInput = it.filter(Char::isDigit).take(2) },
-                            singleLine = true,
-                            keyboardOptions = KeyboardOptions(
-                                keyboardType = KeyboardType.Number,
-                                imeAction = ImeAction.Done
-                            ),
-                            keyboardActions = KeyboardActions(
-                                onDone = { applySemesterAction() }
-                            ),
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                        Text(
-                            text = "Detected: ${derivedSemesterType.name} Semester → +$derivedBonus lecture benefit",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = SafeGreen
-                        )
-                        Button(
-                            onClick = applySemesterAction,
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Text("Save Semester")
-                        }
-                    }
-                }
-            }
+//
 
             // --- MST Exam Scheduler (Lunch time allowed; MST 2 shown only after MST 1) ---
             item {

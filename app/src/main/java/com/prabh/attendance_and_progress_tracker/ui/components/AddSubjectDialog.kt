@@ -31,19 +31,18 @@ import com.prabh.attendance_and_progress_tracker.ui.theme.TextSecondaryDark
 @Composable
 fun AddSubjectDialog(
     onDismiss: () -> Unit,
-    onConfirm: (name: String, code: String, roomLocation: String, isLab: Boolean) -> Unit
+    onConfirm: (name: String, code: String, isLab: Boolean) -> Unit
 ) {
     val keyboardController = LocalSoftwareKeyboardController.current
     var name by remember { mutableStateOf("") }
     var code by remember { mutableStateOf("") }
-    var roomLocation by remember { mutableStateOf("") }
     var isLab by remember { mutableStateOf(false) }
 
     val submitSubject = {
         val trimmedName = name.trim()
         if (trimmedName.isNotEmpty()) {
             keyboardController?.hide()
-            onConfirm(trimmedName, code.trim(), roomLocation.trim(), isLab)
+            onConfirm(trimmedName, code.trim(), isLab)
             onDismiss()
         }
     }
@@ -82,20 +81,7 @@ fun AddSubjectDialog(
                     ),
                     modifier = Modifier.fillMaxWidth()
                 )
-                OutlinedTextField(
-                    value = roomLocation,
-                    onValueChange = { roomLocation = it },
-                    label = { Text("Room Number (Optional)") },
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(
-                        keyboardType = KeyboardType.Text,
-                        imeAction = ImeAction.Done
-                    ),
-                    keyboardActions = KeyboardActions(
-                        onDone = { submitSubject() }
-                    ),
-                    modifier = Modifier.fillMaxWidth()
-                )
+
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
