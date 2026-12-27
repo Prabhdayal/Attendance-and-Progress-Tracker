@@ -25,7 +25,7 @@ class AttendanceConverters {
         MstExamEntity::class,
         HolidayEntity::class
     ],
-    version = 6,
+    version = 7,
     exportSchema = true
 )
 @TypeConverters(AttendanceConverters::class)
@@ -44,7 +44,14 @@ abstract class AttendanceDatabase : RoomDatabase() {
                     AttendanceDatabase::class.java,
                     "attendance_tracker.db"
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_5_6)
+                    .addMigrations(
+                        MIGRATION_1_2,
+                        MIGRATION_2_3,
+                        MIGRATION_3_4,
+                        MIGRATION_4_5,
+                        MIGRATION_5_6,
+                        MIGRATION_6_7
+                    )
                     .build().also { INSTANCE = it }
             }
         }
@@ -57,6 +64,24 @@ abstract class AttendanceDatabase : RoomDatabase() {
                 db.execSQL(
                     "ALTER TABLE timetable ADD COLUMN roomLocation TEXT NOT NULL DEFAULT ''"
                 )
+            }
+        }
+
+        val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                // TODO: Add exact v2 -> v3 DDL from app/schemas/2.json & entity diff
+            }
+        }
+
+        val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                // TODO: Add exact v3 -> v4 DDL (e.g., new tables/columns/indices)
+            }
+        }
+
+        val MIGRATION_4_5 = object : Migration(4, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                // TODO: Add exact v4 -> v5 DDL (e.g., MstExamEntity / foreign keys)
             }
         }
 
@@ -73,6 +98,26 @@ abstract class AttendanceDatabase : RoomDatabase() {
                 )
                 db.execSQL(
                     "ALTER TABLE subjects ADD COLUMN colorHex INTEGER NOT NULL DEFAULT ${0xFF4F8EF7}"
+                )
+            }
+        }
+        val MIGRATION_6_7 = object : Migration(6, 7) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    DELETE FROM attendance_logs
+                    WHERE id NOT IN (
+                        SELECT MAX(id)
+                        FROM attendance_logs
+                        GROUP BY subjectId, epochDay
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    """
+                    CREATE UNIQUE INDEX IF NOT EXISTS index_attendance_logs_subjectId_epochDay
+                        ON attendance_logs(subjectId, epochDay)
+                    """.trimIndent()
                 )
             }
         }

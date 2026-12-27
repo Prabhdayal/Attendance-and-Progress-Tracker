@@ -71,7 +71,9 @@ fun CalendarScreen(
     viewModel: AttendanceViewModel,
     onBack: () -> Unit,
     deviceHolidayEpochDays: Set<Long> = emptySet(),
-    onRequestCalendarSync: () -> Unit = {}
+    currentMonth: YearMonth = YearMonth.now(),
+    onMonthChange:(YearMonth) -> Unit = {},
+    onRequestCalendarSync: (YearMonth) -> Unit = {}
 ) {
     val state by viewModel.uiState.collectAsState()
     var currentMonth by remember { mutableStateOf(YearMonth.now()) }
@@ -292,7 +294,7 @@ fun CalendarScreen(
                                 Text(if (selectedEpochDay in customHolidayDays) "Unmark Holiday" else "Mark Holiday")
                             }
                             OutlinedButton(
-                                onClick = onRequestCalendarSync,
+                                onClick = {onRequestCalendarSync(currentMonth)},
                                 modifier = Modifier.weight(1f)
                             ) {
                                 Text("Sync OS Calendar")

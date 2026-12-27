@@ -48,6 +48,14 @@ object AttendanceCalculator{
         val currentPercent = (totalPresent.toDouble() / totalConducted.toDouble()) * 100.0
         val targetFraction = (targetPercentage / 100.0).coerceIn(0.0, 0.9999)
 
+        val activeLogs = logs.filter { it.status != AttendanceStatus.CANCELLED }
+        val attendedBase = activeLogs.count { it.status == AttendanceStatus.PRESENT || it.isMstBenefit }
+        val conductedBase = activeLogs.count {
+            it.status == AttendanceStatus.PRESENT ||
+                    it.status == AttendanceStatus.ABSENT ||
+                    it.isMstBenefit
+        }
+        
         // Safe bunks: totalPresent / (totalConducted + b) >= targetFraction
         // => b <= (totalPresent / targetFraction) - totalConducted
         val safeBunks = if (currentPercent >= targetPercentage) {

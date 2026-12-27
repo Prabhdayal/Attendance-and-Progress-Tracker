@@ -117,10 +117,11 @@ class AttendanceViewModel(
             )
 
             // Exact conducted & attended classes without semester +4 / +6 bonus
-            val exactAttended = subjectLogs.count {
+            val activeLogs = subjectLogs.filter { it.status != AttendanceStatus.CANCELLED }
+            val exactAttended = activeLogs.count {
                 it.status == AttendanceStatus.PRESENT || it.isMstBenefit
             }
-            val exactConducted = subjectLogs.count {
+            val exactConducted = activeLogs.count {
                 it.status == AttendanceStatus.PRESENT ||
                         it.status == AttendanceStatus.ABSENT ||
                         it.isMstBenefit
@@ -219,17 +220,23 @@ class AttendanceViewModel(
         return type
     }
 
-    private val lunchStartMinutesFlow = MutableStateFlow(815) // 01:35 PM
-    private val lunchEndMinutesFlow = MutableStateFlow(870)   // 02:30 PM
+    private val lunchStartMinutesFlow = MutableStateFlow(preferences.getLunchStartMinutes()) // 01:35 PM default
+    private val lunchEndMinutesFlow = MutableStateFlow(preferences.getLunchEndMinutes())   // 02:30 PM default
 
     val lunchWindow: StateFlow<Pair<Int, Int>> = combine(
         lunchStartMinutesFlow,
         lunchEndMinutesFlow
     ) { start, end -> start to end }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), 815 to 870)
+        .stateIn(
+            viewModelScope,
+            SharingStarted.WhileSubscribed(5_000),
+            preferences.getLunchStartMinutes() to preferences.getLunchEndMinutes()
+        )
 
     fun setLunchWindow(startMinutes: Int, endMinutes: Int) {
         if (endMinutes > startMinutes) {
+            preferences.setLunchStartMinutes(startMinutes)
+            preferences.setLunchEndMinutes(endMinutes)
             lunchStartMinutesFlow.value = startMinutes
             lunchEndMinutesFlow.value = endMinutes
         }
@@ -257,7 +264,7 @@ class AttendanceViewModel(
     fun buildBackupJson(): String {
         val state = uiState.value
         val root = JSONObject()
-        root.put("version", 2)
+        root.put("version", 3)
         root.put("exportedAtEpochDay", LocalDate.now().toEpochDay())
         root.put("semesterNumber", state.semesterNumber)
         root.put("semesterType", state.semesterType.name)
@@ -281,6 +288,7 @@ class AttendanceViewModel(
                     put("quiz1Marks", s.quiz1Marks)
                     put("quiz2Marks", s.quiz2Marks)
                     put("assignmentMarks", s.assignmentMarks)
+                    put("colorHex", s.colorHex)
                 }
             )
         }
@@ -332,6 +340,18 @@ class AttendanceViewModel(
         }
         root.put("attendanceLogs", logsArray)
 
+        val holidaysArray = JSONArray()
+        state.holidays.forEach { holiday ->
+            holidaysArray.put(
+                JSONObject().apply {
+                    put("epochDay", holiday.epochDay)
+                    put("label", holiday.label)
+                    put("isFromDeviceCalendar", holiday.isFromDeviceCalendar)
+                }
+            )
+        }
+        root.put("holidays", holidaysArray)
+
         return root.toString(2)
     }
 
@@ -346,10 +366,136 @@ class AttendanceViewModel(
                     !root.has("subjects") &&
                     !root.has("attendanceLogs") &&
                     !root.has("timetableSlots") &&
-                    !root.has("mstExams")
+                    !root.has("mstExams") &&
+                    !root.has("holidays")
                 ) {
                     throw IllegalArgumentException("Invalid backup file: missing recognizable sections.")
                 }
+
+                val subjectsArray = root.optJSONArray("subjects") ?: JSONArray()
+                val subjectsToRestore = mutableListOf<Pair<Long, SubjectEntity>>()
+                for (i in 0 until subjectsArray.length()) {
+                    val obj = subjectsArray.getJSONObject(i)
+                    val oldId = obj.optLong("id", -1L)
+                    val name = obj.optString("name", "").trim()
+                    if (name.isEmpty()) continue
+
+                    subjectsToRestore += oldId to SubjectEntity(
+                        name = name,
+                        code = obj.optString("code", ""),
+                        roomLocation = obj.optString("roomLocation", ""),
+                        targetPercentage = obj.optDouble("targetPercentage", 75.0),
+                        isLab = obj.optBoolean("isLab", false),
+                        colorHex = if (obj.has("colorHex") && !obj.isNull("colorHex")) {
+                            obj.getLong("colorHex")
+                        } else {
+                            0xFF4F8EF7L
+                        },
+                        mst1Marks = if (obj.has("mst1Marks") && !obj.isNull("mst1Marks")) obj.getDouble("mst1Marks") else null,
+                        mst2Marks = if (obj.has("mst2Marks") && !obj.isNull("mst2Marks")) obj.getDouble("mst2Marks") else null,
+                        quiz1Marks = if (obj.has("quiz1Marks") && !obj.isNull("quiz1Marks")) obj.getDouble("quiz1Marks") else null,
+                        quiz2Marks = if (obj.has("quiz2Marks") && !obj.isNull("quiz2Marks")) obj.getDouble("quiz2Marks") else null,
+                        assignmentMarks = if (obj.has("assignmentMarks") && !obj.isNull("assignmentMarks")) obj.getDouble("assignmentMarks") else null
+                    )
+                }
+
+                data class RawSlot(val oldSubjectId: Long, val slot: TimetableEntity)
+                val slotsArray = root.optJSONArray("timetableSlots") ?: JSONArray()
+                val slotsToRestore = buildList {
+                    for (i in 0 until slotsArray.length()) {
+                        val obj = slotsArray.getJSONObject(i)
+                        val oldSubjectId = obj.optLong("subjectId", -1L)
+                        val dayOfWeek = obj.optInt("dayOfWeek", 1)
+                        val lectureNumber = obj.optInt("lectureNumber", 1)
+                        if (dayOfWeek !in 1..5 || lectureNumber !in 1..8) continue
+                        add(
+                            RawSlot(
+                                oldSubjectId = oldSubjectId,
+                                slot = TimetableEntity(
+                                    subjectId = 0L,
+                                    dayOfWeek = dayOfWeek,
+                                    startMinutesOfDay = obj.optInt("startMinutesOfDay", defaultMinutesForLecture(lectureNumber)),
+                                    durationMinutes = obj.optInt("durationMinutes", 55),
+                                    lectureNumber = lectureNumber,
+                                    roomLocation = obj.optString("roomLocation", "")
+                                )
+                            )
+                        )
+                    }
+                }
+
+                data class RawMst(val oldSubjectId: Long, val exam: MstExamEntity)
+                val mstArray = root.optJSONArray("mstExams") ?: JSONArray()
+                val mstToRestore = buildList {
+                    for (i in 0 until mstArray.length()) {
+                        val obj = mstArray.getJSONObject(i)
+                        val oldSubjectId = obj.optLong("subjectId", -1L)
+                        add(
+                            RawMst(
+                                oldSubjectId = oldSubjectId,
+                                exam = MstExamEntity(
+                                    subjectId = 0L,
+                                    mstNumber = obj.optInt("mstNumber", 1).coerceIn(1, 2),
+                                    examEpochDay = obj.optLong("examEpochDay", LocalDate.now().toEpochDay()),
+                                    timeSlotLabel = obj.optString("timeSlotLabel", "")
+                                )
+                            )
+                        )
+                    }
+                }
+
+                data class RawLog(val oldSubjectId: Long, val log: AttendanceLogEntity)
+                val logsArray = root.optJSONArray("attendanceLogs") ?: JSONArray()
+                val logsToRestore = buildList {
+                    for (i in 0 until logsArray.length()) {
+                        val obj = logsArray.getJSONObject(i)
+                        val oldSubjectId = obj.optLong("subjectId", -1L)
+                        val status = runCatching {
+                            AttendanceStatus.valueOf(obj.optString("status", AttendanceStatus.PRESENT.name))
+                        }.getOrDefault(AttendanceStatus.PRESENT)
+                        add(
+                            RawLog(
+                                oldSubjectId = oldSubjectId,
+                                log = AttendanceLogEntity(
+                                    subjectId = 0L,
+                                    epochDay = obj.optLong("epochDay", LocalDate.now().toEpochDay()),
+                                    status = status,
+                                    isLocked = obj.optBoolean("isLocked", true),
+                                    isMstBenefit = obj.optBoolean("isMstBenefit", false),
+                                    note = obj.optString("note", "")
+                                )
+                            )
+                        )
+                    }
+                }
+
+                val holidaysArray = root.optJSONArray("holidays")
+                val holidaysToRestore: List<HolidayEntity>? = if (holidaysArray != null) {
+                    buildList {
+                        for (i in 0 until holidaysArray.length()) {
+                            val obj = holidaysArray.getJSONObject(i)
+                            if (!obj.has("epochDay") || obj.isNull("epochDay")) continue
+                            add(
+                                HolidayEntity(
+                                    epochDay = obj.getLong("epochDay"),
+                                    label = obj.optString("label", "Holiday").ifBlank { "Holiday" },
+                                    isFromDeviceCalendar = obj.optBoolean("isFromDeviceCalendar", false)
+                                )
+                            )
+                        }
+                    }
+                } else {
+                    null
+                }
+
+                // Clear & re-insert inside a single DB transaction before mutating preferences/flows
+                val counts = repository.replaceAllFromBackup(
+                    subjects = subjectsToRestore,
+                    slots = slotsToRestore.map { it.oldSubjectId to it.slot },
+                    mstExams = mstToRestore.map { it.oldSubjectId to it.exam },
+                    logs = logsToRestore.map { it.oldSubjectId to it.log },
+                    holidays = holidaysToRestore
+                )
 
                 if (root.has("semesterNumber")) {
                     setSemesterNumber(root.optInt("semesterNumber", semesterNumberFlow.value))
@@ -367,95 +513,10 @@ class AttendanceViewModel(
                 val lunchStart = root.optInt("lunchStartMinutes", lunchStartMinutesFlow.value)
                 val lunchEnd = root.optInt("lunchEndMinutes", lunchEndMinutesFlow.value)
                 if (lunchEnd > lunchStart) {
-                    lunchStartMinutesFlow.value = lunchStart
-                    lunchEndMinutesFlow.value = lunchEnd
+                    setLunchWindow(lunchStart, lunchEnd)
                 }
 
-                val subjectsArray = root.optJSONArray("subjects") ?: JSONArray()
-                val subjectIdMap = mutableMapOf<Long, Long>()
-
-                for (i in 0 until subjectsArray.length()) {
-                    val obj = subjectsArray.getJSONObject(i)
-                    val oldId = obj.optLong("id", -1L)
-                    val name = obj.optString("name", "").trim()
-                    if (name.isEmpty()) continue
-
-                    val insertedId = repository.addSubject(
-                        SubjectEntity(
-                            name = name,
-                            code = obj.optString("code", ""),
-                            roomLocation = obj.optString("roomLocation", ""),
-                            targetPercentage = obj.optDouble("targetPercentage", 75.0),
-                            isLab = obj.optBoolean("isLab", false),
-                            mst1Marks = if (obj.has("mst1Marks") && !obj.isNull("mst1Marks")) obj.getDouble("mst1Marks") else null,
-                            mst2Marks = if (obj.has("mst2Marks") && !obj.isNull("mst2Marks")) obj.getDouble("mst2Marks") else null,
-                            quiz1Marks = if (obj.has("quiz1Marks") && !obj.isNull("quiz1Marks")) obj.getDouble("quiz1Marks") else null,
-                            quiz2Marks = if (obj.has("quiz2Marks") && !obj.isNull("quiz2Marks")) obj.getDouble("quiz2Marks") else null,
-                            assignmentMarks = if (obj.has("assignmentMarks") && !obj.isNull("assignmentMarks")) obj.getDouble("assignmentMarks") else null
-                        )
-                    )
-                    if (oldId != -1L) {
-                        subjectIdMap[oldId] = insertedId
-                    }
-                }
-
-                val slotsArray = root.optJSONArray("timetableSlots") ?: JSONArray()
-                var restoredSlots = 0
-                for (i in 0 until slotsArray.length()) {
-                    val obj = slotsArray.getJSONObject(i)
-                    val mappedSubjectId = subjectIdMap[obj.optLong("subjectId", -1L)] ?: continue
-                    val dayOfWeek = obj.optInt("dayOfWeek", 1)
-                    val lectureNumber = obj.optInt("lectureNumber", 1)
-                    if (dayOfWeek !in 1..5 || lectureNumber !in 1..8) continue
-
-                    repository.addTimetableSlot(
-                        TimetableEntity(
-                            subjectId = mappedSubjectId,
-                            dayOfWeek = dayOfWeek,
-                            startMinutesOfDay = obj.optInt("startMinutesOfDay", defaultMinutesForLecture(lectureNumber)),
-                            durationMinutes = obj.optInt("durationMinutes", 55),
-                            lectureNumber = lectureNumber,
-                            roomLocation = obj.optString("roomLocation", "")
-                        )
-                    )
-                    restoredSlots++
-                }
-
-                val mstArray = root.optJSONArray("mstExams") ?: JSONArray()
-                var restoredMst = 0
-                for (i in 0 until mstArray.length()) {
-                    val obj = mstArray.getJSONObject(i)
-                    val mappedSubjectId = subjectIdMap[obj.optLong("subjectId", -1L)] ?: continue
-                    repository.addMstExam(
-                        MstExamEntity(
-                            subjectId = mappedSubjectId,
-                            mstNumber = obj.optInt("mstNumber", 1).coerceIn(1, 2),
-                            examEpochDay = obj.optLong("examEpochDay", LocalDate.now().toEpochDay()),
-                            timeSlotLabel = obj.optString("timeSlotLabel", "")
-                        )
-                    )
-                    restoredMst++
-                }
-
-                val logsArray = root.optJSONArray("attendanceLogs") ?: JSONArray()
-                var restoredLogs = 0
-                for (i in 0 until logsArray.length()) {
-                    val obj = logsArray.getJSONObject(i)
-                    val mappedSubjectId = subjectIdMap[obj.optLong("subjectId", -1L)] ?: continue
-                    val status = runCatching {
-                        AttendanceStatus.valueOf(obj.optString("status", AttendanceStatus.PRESENT.name))
-                    }.getOrDefault(AttendanceStatus.PRESENT)
-
-                    repository.recordAttendance(
-                        subjectId = mappedSubjectId,
-                        epochDay = obj.optLong("epochDay", LocalDate.now().toEpochDay()),
-                        status = status,
-                        note = obj.optString("note", "")
-                    )
-                    restoredLogs++
-                }
-
-                "Restored ${subjectIdMap.size} subject(s), $restoredSlots slot(s), $restoredMst MST(s), and $restoredLogs log(s)."
+                "Restored ${counts.subjects} subject(s), ${counts.slots} slot(s), ${counts.mstExams} MST(s), ${counts.logs} log(s), and ${counts.holidays} holiday(s)."
             }
             onComplete(result)
         }

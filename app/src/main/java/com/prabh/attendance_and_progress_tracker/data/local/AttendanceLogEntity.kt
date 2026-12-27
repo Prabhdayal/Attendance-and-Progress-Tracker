@@ -13,6 +13,9 @@ enum class AttendanceStatus {
 
 @Entity(
     tableName = "attendance_logs",
+    indices = [
+        Index(value = ["subjectId", "epochDay"], unique = true)
+    ],
     foreignKeys = [
         ForeignKey(
             entity = SubjectEntity::class,
@@ -20,12 +23,11 @@ enum class AttendanceStatus {
             childColumns = ["subjectId"],
             onDelete = ForeignKey.CASCADE
         )
-    ],
-    indices = [Index("subjectId"), Index("epochDay")]
+    ]
 )
 data class AttendanceLogEntity(
     @PrimaryKey(autoGenerate = true)
-    val id: Long = 0L,
+    val id: Long = 0,
     val subjectId: Long,
     val epochDay: Long,
     val status: AttendanceStatus,

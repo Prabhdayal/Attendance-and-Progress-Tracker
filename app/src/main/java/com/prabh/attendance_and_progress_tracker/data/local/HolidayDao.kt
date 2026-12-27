@@ -14,6 +14,12 @@ interface HolidayDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(holiday: HolidayEntity)
 
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertAll(holidays: List<HolidayEntity>)
+
     @Query("DELETE FROM holidays WHERE epochDay = :epochDay")
     suspend fun deleteByEpochDay(epochDay: Long)
+
+    @Query("DELETE FROM holidays")
+    suspend fun deleteAll()
 }

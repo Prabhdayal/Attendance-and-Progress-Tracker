@@ -41,6 +41,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -56,6 +57,9 @@ import com.prabh.attendance_and_progress_tracker.ui.theme.SurfaceDark
 import com.prabh.attendance_and_progress_tracker.ui.theme.TextPrimaryDark
 import com.prabh.attendance_and_progress_tracker.ui.theme.TextSecondaryDark
 import com.prabh.attendance_and_progress_tracker.viewmodel.AttendanceViewModel
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.time.LocalDate
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -67,6 +71,7 @@ fun ScheduleAndMstScreen(
     onShowMessage: (String) -> Unit = {}
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val keyboardController = LocalSoftwareKeyboardController.current
     val state by viewModel.uiState.collectAsState()
 
@@ -75,6 +80,7 @@ fun ScheduleAndMstScreen(
     }
     var statusText by remember { mutableStateOf("") }
     var pendingRestoreJson by remember { mutableStateOf<String?>(null) }
+    var isTransferring by remember { mutableStateOf(false) }
 
     val parsedSemNumber = semesterInput.toIntOrNull()?.coerceAtLeast(1)
     val derivedSemesterType = parsedSemNumber?.let {
@@ -139,30 +145,65 @@ fun ScheduleAndMstScreen(
     val exportLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("application/json")
     ) { uri ->
-        if (uri != null) {
-            context.contentResolver.openOutputStream(uri)?.use { stream ->
-                stream.write(viewModel.buildBackupJson().toByteArray(Charsets.UTF_8))
+        if (uri == null || isTransferring) return@rememberLauncherForActivityResult
+        scope.launch {
+            isTransferring = true
+            val exportResult = withContext(Dispatchers.IO) {
+                runCatching {
+                    val payload = viewModel.buildBackupJson().toByteArray(Charsets.UTF_8)
+                    val stream = context.contentResolver.openOutputStream(uri)
+                        ?: error("Unable to open output stream.")
+                    stream.use { output ->
+                        output.write(payload)
+                        output.flush()
+                    }
+                }
             }
-            statusText = "Backup exported successfully."
-            onShowMessage("Exported JSON backup.")
+            isTransferring = false
+            exportResult
+                .onSuccess {
+                    statusText = "Backup exported successfully."
+                    onShowMessage("Exported JSON backup.")
+                }
+                .onFailure { err ->
+                    val message = "Export failed: ${err.localizedMessage ?: "Unknown error"}"
+                    statusText = message
+                    onShowMessage(message)
+                }
         }
     }
 
     val importLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri ->
-        if (uri != null) {
-            val content = context.contentResolver.openInputStream(uri)?.use { stream ->
-                stream.bufferedReader(Charsets.UTF_8).readText()
+        if (uri == null || isTransferring) return@rememberLauncherForActivityResult
+        scope.launch {
+            isTransferring = true
+            val readResult = withContext(Dispatchers.IO) {
+                runCatching {
+                    val stream = context.contentResolver.openInputStream(uri)
+                        ?: error("Unable to open input stream.")
+                    stream.use { input ->
+                        input.bufferedReader(Charsets.UTF_8).readText()
+                    }
+                }
             }
-            if (!content.isNullOrBlank()) {
-                pendingRestoreJson = content
-            } else {
-                statusText = "Selected backup file is empty."
-                onShowMessage("Import failed: selected backup file is empty.")
-            }
+            isTransferring = false
+            readResult
+                .onSuccess { content ->
+                    if (content.isNotBlank()) {
+                        pendingRestoreJson = content
+                    } else {
+                        statusText = "Selected backup file is empty."
+                        onShowMessage("Import failed: selected backup file is empty.")
+                    }
+                }
+                .onFailure { err ->
+                    val message = "Import failed: ${err.localizedMessage ?: "Unable to read file"}"
+                    statusText = message
+                    onShowMessage(message)
+                }
         }
-
     }
 
     Scaffold(
@@ -197,9 +238,6 @@ fun ScheduleAndMstScreen(
             contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            // --- Current Semester Number (1, 2, 3...) -> ODD (+4) / EVEN (+6) ---
-//
-
             // --- MST Exam Scheduler (Lunch time allowed; MST 2 shown only after MST 1) ---
             item {
                 Card(
@@ -299,14 +337,18 @@ fun ScheduleAndMstScreen(
                         onClick = {
                             exportLauncher.launch("attendance_backup_${LocalDate.now()}.json")
                         },
+                        enabled = !isTransferring,
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Text("Export JSON Backup to Phone Storage")
+                        Text(if (isTransferring) "Working..." else "Export JSON Backup to Phone Storage")
                     }
                     OutlinedButton(
                         onClick = {
-                            importLauncher.launch(arrayOf("application/json", "text/*"))
+                            importLauncher.launch(
+                                arrayOf("application/json", "application/octet-stream", "text/*")
+                            )
                         },
+                        enabled = !isTransferring,
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Text("Import & Restore JSON Backup")
@@ -352,33 +394,41 @@ fun ScheduleAndMstScreen(
 
     if (pendingRestoreJson != null) {
         AlertDialog(
-            onDismissRequest = { pendingRestoreJson = null },
+            onDismissRequest = { if (!isTransferring) pendingRestoreJson = null },
             containerColor = SurfaceDark,
             title = { Text("Restore Backup?", color = TextPrimaryDark) },
             text = {
                 Text(
-                    text = "This will import subjects, marks, timetable slots, MST exams, semester settings, and attendance logs from the selected JSON backup.",
+                    text = "This will replace current subjects, marks, timetable slots, MST exams, holidays, semester settings, and attendance logs with the selected JSON backup.",
                     color = TextSecondaryDark
                 )
             },
             confirmButton = {
                 Button(
+                    enabled = !isTransferring,
                     onClick = {
                         val jsonToRestore = pendingRestoreJson.orEmpty()
-                        pendingRestoreJson = null
+                        isTransferring = true
                         viewModel.restoreFromJson(jsonToRestore) { res ->
-                            statusText = res.fold(
+                            isTransferring = false
+                            pendingRestoreJson = null
+                            val msg = res.fold(
                                 onSuccess = { it },
                                 onFailure = { "Restore failed: ${it.localizedMessage ?: "Invalid JSON"}" }
                             )
+                            statusText = msg
+                            onShowMessage(msg)
                         }
                     }
                 ) {
-                    Text("Restore")
+                    Text(if (isTransferring) "Restoring..." else "Restore")
                 }
             },
             dismissButton = {
-                TextButton(onClick = { pendingRestoreJson = null }) {
+                TextButton(
+                    enabled = !isTransferring,
+                    onClick = { pendingRestoreJson = null }
+                ) {
                     Text("Cancel", color = TextSecondaryDark)
                 }
             }

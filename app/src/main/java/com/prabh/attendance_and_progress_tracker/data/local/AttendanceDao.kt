@@ -9,7 +9,7 @@ import androidx.room.Update
 import kotlinx.coroutines.flow.Flow
 
 @Dao
-interface AttendanceDao{
+interface AttendanceDao {
     @Query("SELECT * FROM subjects ORDER BY name ASC")
     fun observeAllSubjects(): Flow<List<SubjectEntity>>
 
@@ -35,6 +35,7 @@ interface AttendanceDao{
         quiz2: Double?,
         assignment: Double?
     )
+
     // --- Attendance Logs (Immutable once inserted) ---
     @Query("SELECT * FROM attendance_logs WHERE subjectId = :subjectId ORDER BY epochDay DESC, id DESC")
     fun observeLogsForSubject(subjectId: Long): Flow<List<AttendanceLogEntity>>
@@ -85,4 +86,26 @@ interface AttendanceDao{
 
     @Query("DELETE FROM mst_exams WHERE subjectId = :subjectId")
     suspend fun deleteMstExamsForSubject(subjectId: Long)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertLog(log: AttendanceLogEntity)
+
+    // --- Bulk Backup Replace Helpers ---
+    @Query("DELETE FROM attendance_logs")
+    suspend fun deleteAllLogs()
+
+    @Query("DELETE FROM mst_exams")
+    suspend fun deleteAllMstExams()
+
+    @Query("DELETE FROM timetable")
+    suspend fun deleteAllTimetableSlots()
+
+    @Query("DELETE FROM subjects")
+    suspend fun deleteAllSubjects()
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertTimetableSlots(slots: List<TimetableEntity>)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertMstExams(exams: List<MstExamEntity>)
 }

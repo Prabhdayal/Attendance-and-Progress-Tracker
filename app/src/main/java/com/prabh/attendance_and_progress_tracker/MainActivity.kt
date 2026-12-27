@@ -12,16 +12,14 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.Text
-import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.tooling.preview.Preview
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.compose.NavHost
@@ -39,6 +37,7 @@ import com.prabh.attendance_and_progress_tracker.ui.theme.AttendanceAndProgressT
 import com.prabh.attendance_and_progress_tracker.ui.theme.BackgroundDark
 import com.prabh.attendance_and_progress_tracker.util.loadDeviceCalendarHolidayEpochDays
 import com.prabh.attendance_and_progress_tracker.viewmodel.AttendanceViewModel
+import kotlinx.coroutines.launch
 import java.time.YearMonth
 
 class MainActivity : ComponentActivity() {
@@ -47,8 +46,13 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
 
         val database = AttendanceDatabase.getInstance(applicationContext)
-        val repository = AttendanceRepository(database.attendanceDao())
         val holidayDao = database.holidayDao()
+        val repository = AttendanceRepository(
+            dao = database.attendanceDao(),
+            database = database,
+            holidayDao = holidayDao
+        )
+
         val appPreferences = AppPreferences(applicationContext)
 
         setContent {
@@ -56,16 +60,25 @@ class MainActivity : ComponentActivity() {
             val viewModel: AttendanceViewModel = viewModel(
                 factory = AttendanceViewModel.Factory(repository, holidayDao, appPreferences)
             )
+
+            val coroutineScope = rememberCoroutineScope()
             var deviceHolidayEpochDays by remember { mutableStateOf<Set<Long>>(emptySet()) }
+            var calendarMonth by remember { mutableStateOf(YearMonth.now()) }
+
+            fun syncCalendarHolidays(targetMonth: YearMonth) {
+                coroutineScope.launch {
+                    deviceHolidayEpochDays = loadDeviceCalendarHolidayEpochDays(
+                        context = context,
+                        month = targetMonth
+                    )
+                }
+            }
 
             val calendarPermissionLauncher = rememberLauncherForActivityResult(
                 contract = ActivityResultContracts.RequestPermission()
             ) { granted ->
                 if (granted) {
-                    deviceHolidayEpochDays = loadDeviceCalendarHolidayEpochDays(
-                        context = context,
-                        month = YearMonth.now()
-                    )
+                    syncCalendarHolidays(calendarMonth)
                 }
             }
 
@@ -97,20 +110,30 @@ class MainActivity : ComponentActivity() {
                             )
                         }
                         composable("calendar") {
+                            val hasPermission = ContextCompat.checkSelfPermission(
+                                context,
+                                Manifest.permission.READ_CALENDAR
+                            ) == PackageManager.PERMISSION_GRANTED
+
+                            LaunchedEffect(calendarMonth, hasPermission) {
+                                if (hasPermission) {
+                                    syncCalendarHolidays(calendarMonth)
+                                }
+                            }
                             CalendarScreen(
                                 viewModel = viewModel,
                                 onBack = { navController.popBackStack() },
                                 deviceHolidayEpochDays = deviceHolidayEpochDays,
-                                onRequestCalendarSync = {
-                                    val hasPermission = ContextCompat.checkSelfPermission(
+                                currentMonth = calendarMonth,
+                                onMonthChange = { calendarMonth = it },
+                                onRequestCalendarSync = { month ->
+                                    calendarMonth = month
+                                    val grantedNow = ContextCompat.checkSelfPermission(
                                         context,
                                         Manifest.permission.READ_CALENDAR
                                     ) == PackageManager.PERMISSION_GRANTED
-                                    if (hasPermission) {
-                                        deviceHolidayEpochDays = loadDeviceCalendarHolidayEpochDays(
-                                            context = context,
-                                            month = YearMonth.now()
-                                        )
+                                    if (grantedNow) {
+                                        syncCalendarHolidays(month)
                                     } else {
                                         calendarPermissionLauncher.launch(Manifest.permission.READ_CALENDAR)
                                     }
@@ -145,21 +168,5 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
-    }
-}
-
-@Composable
-fun Greeting(name: String, modifier: Modifier = Modifier) {
-    Text(
-        text = "Hello $name!",
-        modifier = modifier
-    )
-}
-
-@Preview(showBackground = true)
-@Composable
-fun GreetingPreview() {
-    AttendanceAndProgressTrackerTheme {
-        Greeting("Android")
     }
 }
