@@ -1,17 +1,16 @@
 package com.prabh.attendance_and_progress_tracker.domain
 
-import android.health.connect.datatypes.units.Percentage
 import com.prabh.attendance_and_progress_tracker.data.local.AttendanceLogEntity
 import com.prabh.attendance_and_progress_tracker.data.local.AttendanceStatus
 import com.prabh.attendance_and_progress_tracker.data.local.SubjectEntity
-import org.intellij.lang.annotations.Subst
 import kotlin.math.ceil
 import kotlin.math.floor
 
-enum class SemesterType(val mstBenefitPerSubject: Int){
+enum class SemesterType(val mstBenefitPerSubject: Int) {
     ODD(4),
     EVEN(6)
 }
+
 data class AttendanceSummary(
     val attendedClasses: Int,
     val conductedClasses: Int,
@@ -20,7 +19,7 @@ data class AttendanceSummary(
     val classesNeededToTarget: Int
 )
 
-object AttendanceCalculator{
+object AttendanceCalculator {
     fun calculateAttendance(
         logs: List<AttendanceLogEntity>,
         targetPercentage: Double = 75.0,
@@ -47,14 +46,6 @@ object AttendanceCalculator{
 
         val currentPercent = (totalPresent.toDouble() / totalConducted.toDouble()) * 100.0
         val targetFraction = (targetPercentage / 100.0).coerceIn(0.0, 0.9999)
-
-        val activeLogs = logs.filter { it.status != AttendanceStatus.CANCELLED }
-        val attendedBase = activeLogs.count { it.status == AttendanceStatus.PRESENT || it.isMstBenefit }
-        val conductedBase = activeLogs.count {
-            it.status == AttendanceStatus.PRESENT ||
-                    it.status == AttendanceStatus.ABSENT ||
-                    it.isMstBenefit
-        }
 
         // Safe bunks: totalPresent / (totalConducted + b) >= targetFraction
         // => b <= (totalPresent / targetFraction) - totalConducted

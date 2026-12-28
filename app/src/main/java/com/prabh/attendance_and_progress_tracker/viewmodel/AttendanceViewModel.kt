@@ -15,6 +15,8 @@ import com.prabh.attendance_and_progress_tracker.data.repository.AttendanceRepos
 import com.prabh.attendance_and_progress_tracker.domain.AttendanceCalculator
 import com.prabh.attendance_and_progress_tracker.domain.AttendanceSummary
 import com.prabh.attendance_and_progress_tracker.domain.SemesterType
+import com.prabh.attendance_and_progress_tracker.ui.screens.DEFAULT_LUNCH_END_MINUTES
+import com.prabh.attendance_and_progress_tracker.ui.screens.DEFAULT_LUNCH_START_MINUTES
 import com.prabh.attendance_and_progress_tracker.ui.screens.defaultMinutesForLecture
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -62,9 +64,6 @@ class AttendanceViewModel(
     private val use12HourClockFlow = MutableStateFlow(preferences.isUse12HourClock())
 
     val use12HourClock: StateFlow<Boolean> = use12HourClockFlow
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), preferences.isUse12HourClock())
-
-    val persistedUse12HourClock: StateFlow<Boolean> = use12HourClockFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), preferences.isUse12HourClock())
 
     fun setUse12HourClock(enabled: Boolean) {
@@ -220,8 +219,8 @@ class AttendanceViewModel(
         return type
     }
 
-    private val lunchStartMinutesFlow = MutableStateFlow(preferences.getLunchStartMinutes()) // 01:35 PM default
-    private val lunchEndMinutesFlow = MutableStateFlow(preferences.getLunchEndMinutes())   // 02:30 PM default
+    private val lunchStartMinutesFlow = MutableStateFlow(preferences.getLunchStartMinutes())
+    private val lunchEndMinutesFlow = MutableStateFlow(preferences.getLunchEndMinutes())
 
     val lunchWindow: StateFlow<Pair<Int, Int>> = combine(
         lunchStartMinutesFlow,
@@ -719,5 +718,10 @@ class AttendanceViewModel(
             )
         }
         return true
+    }
+
+    companion object {
+        const val DEFAULT_LUNCH_START = DEFAULT_LUNCH_START_MINUTES
+        const val DEFAULT_LUNCH_END = DEFAULT_LUNCH_END_MINUTES
     }
 }

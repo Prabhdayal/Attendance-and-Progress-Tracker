@@ -51,7 +51,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
-import com.prabh.attendance_and_progress_tracker.domain.SemesterType
 import com.prabh.attendance_and_progress_tracker.ui.theme.BackgroundDark
 import com.prabh.attendance_and_progress_tracker.ui.theme.SafeGreen
 import com.prabh.attendance_and_progress_tracker.ui.theme.SurfaceDark
@@ -79,18 +78,9 @@ fun ScheduleAndMstScreen(
         viewModel.lunchWindow.toString()
     }
 
-    var semesterInput by remember(state.semesterType) {
-        mutableStateOf(if (state.semesterType == SemesterType.EVEN) "2" else "1")
-    }
     var statusText by remember { mutableStateOf("") }
     var pendingRestoreJson by remember { mutableStateOf<String?>(null) }
     var isTransferring by remember { mutableStateOf(false) }
-
-    val parsedSemNumber = semesterInput.toIntOrNull()?.coerceAtLeast(1)
-    val derivedSemesterType = parsedSemNumber?.let {
-        if (it % 2 == 0) SemesterType.EVEN else SemesterType.ODD
-    } ?: state.semesterType
-    val derivedBonus = if (derivedSemesterType == SemesterType.EVEN) 6 else 4
 
     var selectedSubjectId by remember {
         mutableLongStateOf(state.subjects.firstOrNull()?.subject?.id ?: 0L)
@@ -124,18 +114,6 @@ fun ScheduleAndMstScreen(
 
     var examDateInput by remember { mutableStateOf(LocalDate.now().plusDays(1).toString()) }
     var timeSlotInput by remember { mutableStateOf("01:45 PM - 02:30 PM") }
-
-    val applySemesterAction = {
-        keyboardController?.hide()
-        val semNum = semesterInput.toIntOrNull()?.coerceIn(1, 12)
-        if (semNum != null) {
-            val appliedType = viewModel.setSemesterNumber(semNum)
-            val bonus = if (appliedType == SemesterType.EVEN) 6 else 4
-            statusText = "Semester $semNum (${appliedType.name}) set — +$bonus lecture benefit active."
-        } else {
-            statusText = "Enter a valid semester number (e.g. 1, 2, 3, 4, 5...)."
-        }
-    }
 
     val saveMstExamAction = {
         keyboardController?.hide()

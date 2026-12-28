@@ -49,7 +49,7 @@ fun WeeklyTimetableScreen(
     onBack: () -> Unit
 ) {
     val state by viewModel.uiState.collectAsState()
-    val use12Hour by viewModel.persistedUse12HourClock.collectAsState()
+    val use12Hour by viewModel.use12HourClock.collectAsState()
     val horizontalScroll = rememberScrollState()
 
     val subjectLookup = state.subjects.associate { it.subject.id to it.subject }

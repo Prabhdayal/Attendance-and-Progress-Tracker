@@ -14,7 +14,11 @@ class AttendanceConverters {
     fun fromStatus(status: AttendanceStatus): String = status.name
 
     @TypeConverter
-    fun toStatus(value: String): AttendanceStatus = AttendanceStatus.valueOf(value)
+    fun toStatus(value: String): AttendanceStatus {
+        val normalized = value.trim()
+        return AttendanceStatus.entries.firstOrNull { it.name == normalized }
+            ?: AttendanceStatus.PRESENT
+    }
 }
 
 @Database(

@@ -28,10 +28,6 @@ class AttendanceRepository(
 
     fun observeSubjects(): Flow<List<SubjectEntity>> = dao.observeAllSubjects()
     fun observeAllLogs(): Flow<List<AttendanceLogEntity>> = dao.observeAllLogs()
-    fun observeLogsForSubject(subjectId: Long): Flow<List<AttendanceLogEntity>> =
-        dao.observeLogsForSubject(subjectId)
-    fun observeSlotsForDay(dayOfWeek: Int): Flow<List<TimetableEntity>> =
-        dao.observeSlotsForDay(dayOfWeek)
     fun observeAllSlots(): Flow<List<TimetableEntity>> = dao.observeAllSlots()
     fun observeMstExams(): Flow<List<MstExamEntity>> = dao.observeAllMstExams()
 
@@ -73,22 +69,8 @@ class AttendanceRepository(
         )
     }
 
-    suspend fun markWholeDayAbsent(subjectIds: List<Long>, epochDay: Long) {
-        val logs = subjectIds.distinct().map { id ->
-            AttendanceLogEntity(
-                subjectId = id,
-                epochDay = epochDay,
-                status = AttendanceStatus.ABSENT,
-                isLocked = true,
-                note = "Auto-marked absent (morning check-in timeout)"
-            )
-        }
-        dao.insertAttendanceLogs(logs)
-    }
-
     suspend fun addTimetableSlot(slot: TimetableEntity): Long = dao.insertTimetableSlot(slot)
     suspend fun addMstExam(exam: MstExamEntity): Long = dao.insertMstExam(exam)
-    suspend fun hasExamOnDate(epochDay: Long): Boolean = dao.getExamsOnDate(epochDay).isNotEmpty()
 
     suspend fun updateTimetableSlot(slot: TimetableEntity) {
         dao.updateTimetableSlot(slot)
@@ -98,11 +80,7 @@ class AttendanceRepository(
         dao.deleteTimetableSlot(slot)
     }
 
-    suspend fun deleteSubject(subject: SubjectEntity) {
-        dao.deleteSubject(subject)
-    }
-
-    suspend fun deleteSubjectCascade(subject: SubjectEntity) {
+    suspend fun deleteSubjectCascade(subject: SubjectEntity) = database.withTransaction {
         dao.deleteLogsForSubject(subjectId = subject.id)
         dao.deleteSlotsForSubject(subjectId = subject.id)
         dao.deleteMstExamsForSubject(subjectId = subject.id)
