@@ -18,6 +18,7 @@ import com.prabh.attendance_and_progress_tracker.domain.SemesterType
 import com.prabh.attendance_and_progress_tracker.ui.screens.DEFAULT_LUNCH_END_MINUTES
 import com.prabh.attendance_and_progress_tracker.ui.screens.DEFAULT_LUNCH_START_MINUTES
 import com.prabh.attendance_and_progress_tracker.ui.screens.defaultMinutesForLecture
+import com.prabh.attendance_and_progress_tracker.ui.screens.formatLunchWindow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -133,10 +134,15 @@ class AttendanceViewModel(
                 AttendanceCalculator.calculateInternalMarks(subject)
             }
 
-            val todaySubjectSlots = slotsBySubject[subject.id]
-                .orEmpty()
-                .filter { it.dayOfWeek == todayDayOfWeek }
-                .sortedBy { it.startMinutesOfDay }
+            val isTodayHoliday = holidays.any { it.epochDay == todayEpochDay }
+            val todaySubjectSlots = if (isTodayHoliday) {
+                emptyList()
+            } else {
+                slotsBySubject[subject.id]
+                    .orEmpty()
+                    .filter { it.dayOfWeek == todayDayOfWeek }
+                    .sortedBy { it.startMinutesOfDay }
+            }
 
             val todayLog = subjectLogs.firstOrNull { it.epochDay == todayEpochDay }
 
@@ -201,6 +207,24 @@ class AttendanceViewModel(
         }
     }
 
+    fun setHoliday(epochDay: Long, label: String) {
+        viewModelScope.launch {
+            holidayDao.upsert(
+                HolidayEntity(
+                    epochDay = epochDay,
+                    label = label.ifBlank { "Holiday" },
+                    isFromDeviceCalendar = false
+                )
+            )
+        }
+    }
+
+    fun removeHoliday(epochDay: Long) {
+        viewModelScope.launch {
+            holidayDao.deleteByEpochDay(epochDay)
+        }
+    }
+
     fun setSemesterType(type: SemesterType) {
         val nextSem = if (type == SemesterType.EVEN) {
             if (semesterNumberFlow.value % 2 == 0) semesterNumberFlow.value else semesterNumberFlow.value + 1
@@ -232,6 +256,17 @@ class AttendanceViewModel(
             preferences.getLunchStartMinutes() to preferences.getLunchEndMinutes()
         )
 
+    val lunchWindowLabel: StateFlow<String> = combine(
+        lunchWindow,
+        use12HourClock
+    ) { (start, end), use12H ->
+        formatLunchWindow(start, end, use12H)
+    }.stateIn(
+        viewModelScope,
+        SharingStarted.WhileSubscribed(5_000),
+        formatLunchWindow(preferences.getLunchStartMinutes(), preferences.getLunchEndMinutes(), preferences.isUse12HourClock())
+    )
+
     fun setLunchWindow(startMinutes: Int, endMinutes: Int) {
         if (endMinutes > startMinutes) {
             preferences.setLunchStartMinutes(startMinutes)
@@ -257,6 +292,23 @@ class AttendanceViewModel(
                     timeSlotLabel = timeSlotLabel.trim()
                 )
             )
+        }
+    }
+
+    fun updateMstExam(exam: MstExamEntity) {
+        viewModelScope.launch {
+            repository.updateMstExam(
+                exam.copy(
+                    mstNumber = exam.mstNumber.coerceIn(1, 2),
+                    timeSlotLabel = exam.timeSlotLabel.trim()
+                )
+            )
+        }
+    }
+
+    fun deleteMstExam(exam: MstExamEntity) {
+        viewModelScope.launch {
+            repository.deleteMstExam(exam)
         }
     }
 
@@ -550,10 +602,16 @@ class AttendanceViewModel(
     }
 
     fun markAttendanceForToday(subjectId: Long, status: AttendanceStatus, note: String = "") {
+        val todayEpochDay = LocalDate.now().toEpochDay()
+        val alreadyLogged = uiState.value.allLogs.any {
+            it.subjectId == subjectId && it.epochDay == todayEpochDay
+        }
+        if (alreadyLogged) return
+
         viewModelScope.launch {
             repository.recordAttendance(
                 subjectId = subjectId,
-                epochDay = LocalDate.now().toEpochDay(),
+                epochDay = todayEpochDay,
                 status = status,
                 note = note
             )

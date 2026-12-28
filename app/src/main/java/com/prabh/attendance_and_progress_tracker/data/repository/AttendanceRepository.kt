@@ -56,8 +56,9 @@ class AttendanceRepository(
         isLocked: Boolean = true,
         isMstBenefit: Boolean = false,
         note: String = ""
-    ) {
-        dao.insertAttendanceLog(
+    ):Boolean {
+        if (dao.getAttendanceLog(subjectId, epochDay) != null) return false
+        val insertedId = dao.insertAttendanceLog(
             AttendanceLogEntity(
                 subjectId = subjectId,
                 epochDay = epochDay,
@@ -67,10 +68,23 @@ class AttendanceRepository(
                 note = note
             )
         )
+        return insertedId != -1L
     }
 
     suspend fun addTimetableSlot(slot: TimetableEntity): Long = dao.insertTimetableSlot(slot)
     suspend fun addMstExam(exam: MstExamEntity): Long = dao.insertMstExam(exam)
+    suspend fun updateMstExam(exam: MstExamEntity) {
+        dao.updateMstExam(exam)
+    }
+    suspend fun deleteMstExam(exam: MstExamEntity) {
+        dao.deleteMstExam(exam)
+    }
+
+    suspend fun hasExamOnDate(epochDay: Long): Boolean =
+        dao.getExamsOnDate(epochDay).isNotEmpty()
+
+    suspend fun hasSubjectExamOnDate(subjectId: Long, epochDay: Long): Boolean =
+        dao.getExamsOnDate(epochDay).any { it.subjectId == subjectId }
 
     suspend fun updateTimetableSlot(slot: TimetableEntity) {
         dao.updateTimetableSlot(slot)

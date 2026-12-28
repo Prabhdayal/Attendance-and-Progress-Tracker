@@ -140,6 +140,8 @@ fun SubjectDetailScreen(
     var marksSavedMessage by remember { mutableStateOf("") }
 
     val use12Hour by viewModel.use12HourClock.collectAsState()
+    val lunchWindow by viewModel.lunchWindow.collectAsState()
+    val lunchWindowLabel by viewModel.lunchWindowLabel.collectAsState()
     var isPm by remember { mutableStateOf(false) }
     var selectedDay by remember { mutableIntStateOf(1) } // 1 = Mon .. 5 = Fri
     var startHour by remember { mutableStateOf("09") }
@@ -167,7 +169,7 @@ fun SubjectDetailScreen(
         selectedDay = 1
         selectedLecture = 1
         lectureRoom = subject.roomLocation
-        val (h, m, pm) = splitMinutesToFields(defaultMinutesForLecture(1), use12Hour)
+        val (h, m, pm) = splitMinutesToFields(defaultMinutesForLecture(1, lunchWindow.second), use12Hour)
         startHour = h
         startMinute = m
         isPm = pm
@@ -535,7 +537,7 @@ fun SubjectDetailScreen(
                                     onClick = {
                                         selectedLecture = lec
                                         val (h, m, pm) = splitMinutesToFields(
-                                            defaultMinutesForLecture(lec),
+                                            defaultMinutesForLecture(lec, lunchWindow.second),
                                             use12Hour
                                         )
                                         startHour = h
@@ -549,7 +551,7 @@ fun SubjectDetailScreen(
                         }
 
                         Text(
-                            text = "Lunch Break (01:35 PM – 02:30 PM, After Lecture 5)",
+                            text = "Lunch Break ($lunchWindowLabel, After Lecture 5)",
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.primary
                         )
@@ -569,7 +571,7 @@ fun SubjectDetailScreen(
                                     onClick = {
                                         selectedLecture = lec
                                         val (h, m, pm) = splitMinutesToFields(
-                                            defaultMinutesForLecture(lec),
+                                            defaultMinutesForLecture(lec, lunchWindow.second),
                                             use12Hour
                                         )
                                         startHour = h

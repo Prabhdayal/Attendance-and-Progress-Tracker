@@ -43,6 +43,9 @@ interface AttendanceDao {
     @Query("SELECT * FROM attendance_logs ORDER BY epochDay DESC, id DESC")
     fun observeAllLogs(): Flow<List<AttendanceLogEntity>>
 
+    @Query("SELECT * FROM attendance_logs WHERE subjectId = :subjectId AND epochDay = :epochDay LIMIT 1")
+    suspend fun getAttendanceLog(subjectId: Long, epochDay: Long): AttendanceLogEntity?
+
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertAttendanceLog(log: AttendanceLogEntity): Long
 
@@ -70,6 +73,12 @@ interface AttendanceDao {
     suspend fun insertMstExam(exam: MstExamEntity): Long
 
     @Update
+    suspend fun updateMstExam(exam: MstExamEntity)
+
+    @Delete
+    suspend fun deleteMstExam(exam: MstExamEntity)
+
+    @Update
     suspend fun updateTimetableSlot(slot: TimetableEntity)
 
     @Delete
@@ -87,8 +96,6 @@ interface AttendanceDao {
     @Query("DELETE FROM mst_exams WHERE subjectId = :subjectId")
     suspend fun deleteMstExamsForSubject(subjectId: Long)
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
-    suspend fun upsertLog(log: AttendanceLogEntity)
 
     // --- Bulk Backup Replace Helpers ---
     @Query("DELETE FROM attendance_logs")

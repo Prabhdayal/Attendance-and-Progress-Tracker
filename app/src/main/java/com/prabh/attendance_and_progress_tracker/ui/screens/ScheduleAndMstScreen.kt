@@ -47,10 +47,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import com.prabh.attendance_and_progress_tracker.data.local.MstExamEntity
 import com.prabh.attendance_and_progress_tracker.ui.theme.BackgroundDark
 import com.prabh.attendance_and_progress_tracker.ui.theme.SafeGreen
 import com.prabh.attendance_and_progress_tracker.ui.theme.SurfaceDark
@@ -74,9 +76,7 @@ fun ScheduleAndMstScreen(
     val scope = rememberCoroutineScope()
     val keyboardController = LocalSoftwareKeyboardController.current
     val state by viewModel.uiState.collectAsState()
-    val lunchWindowLabel = remember(viewModel.lunchWindow) {
-        viewModel.lunchWindow.toString()
-    }
+    val lunchWindowLabel by viewModel.lunchWindowLabel.collectAsState()
 
     var statusText by remember { mutableStateOf("") }
     var pendingRestoreJson by remember { mutableStateOf<String?>(null) }
@@ -95,7 +95,11 @@ fun ScheduleAndMstScreen(
         }
     }
 
-    // MST 2 is shown only after MST 1 has happened (scheduled on or before today) for the selected subject
+    var editingExam by remember { mutableStateOf<MstExamEntity?>(null) }
+    var examToDelete by remember { mutableStateOf<MstExamEntity?>(null) }
+
+    // MST 2 is shown only after MST 1 has happened (scheduled on or before today) for the selected subject, or when editing an existing MST 2 exam
+    val isEditingMst2 = editingExam?.mstNumber == 2
     val hasMst1Happened = remember(state.mstExams, selectedSubjectId) {
         val todayEpoch = LocalDate.now().toEpochDay()
         state.mstExams.any { exam ->
@@ -104,10 +108,11 @@ fun ScheduleAndMstScreen(
                     exam.examEpochDay <= todayEpoch
         }
     }
+    val canSelectMst2 = hasMst1Happened || isEditingMst2
 
     var mstNumber by remember { mutableIntStateOf(1) }
-    LaunchedEffect(hasMst1Happened) {
-        if (!hasMst1Happened && mstNumber == 2) {
+    LaunchedEffect(canSelectMst2) {
+        if (!canSelectMst2 && mstNumber == 2) {
             mstNumber = 1
         }
     }
@@ -115,21 +120,40 @@ fun ScheduleAndMstScreen(
     var examDateInput by remember { mutableStateOf(LocalDate.now().plusDays(1).toString()) }
     var timeSlotInput by remember { mutableStateOf("01:45 PM - 02:30 PM") }
 
-    val saveMstExamAction = {
+    val saveOrUpdateMstExamAction = {
         keyboardController?.hide()
         val parsedDate = runCatching { LocalDate.parse(examDateInput.trim()) }.getOrNull()
         if (parsedDate != null && selectedSubjectId != 0L) {
-            val chosenMst = if (mstNumber == 2 && hasMst1Happened) 2 else 1
-            // MSTs can fall during lunch time, so no lunch check blocks saving
-            viewModel.addMstExam(
-                subjectId = selectedSubjectId,
-                mstNumber = chosenMst,
-                examEpochDay = parsedDate.toEpochDay(),
-                timeSlotLabel = timeSlotInput
-            )
-            statusText = "MST $chosenMst scheduled for $parsedDate"
+            val chosenMst = if (mstNumber == 2 && canSelectMst2) 2 else 1
+            val currentEditing = editingExam
+            if (currentEditing != null) {
+                viewModel.updateMstExam(
+                    currentEditing.copy(
+                        subjectId = selectedSubjectId,
+                        mstNumber = chosenMst,
+                        examEpochDay = parsedDate.toEpochDay(),
+                        timeSlotLabel = timeSlotInput.trim()
+                    )
+                )
+                statusText = "MST $chosenMst updated for $parsedDate"
+                onShowMessage("Updated MST exam.")
+                editingExam = null
+            } else {
+                viewModel.addMstExam(
+                    subjectId = selectedSubjectId,
+                    mstNumber = chosenMst,
+                    examEpochDay = parsedDate.toEpochDay(),
+                    timeSlotLabel = timeSlotInput
+                )
+                statusText = "MST $chosenMst scheduled for $parsedDate"
+                onShowMessage("Scheduled MST exam.")
+            }
+            examDateInput = LocalDate.now().plusDays(1).toString()
+            timeSlotInput = "01:45 PM - 02:30 PM"
+            mstNumber = 1
         } else {
             statusText = "Check date format (YYYY-MM-DD) and subject selection."
+            onShowMessage("Check date format (YYYY-MM-DD) and subject selection.")
         }
     }
 
@@ -229,7 +253,103 @@ fun ScheduleAndMstScreen(
             contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            // --- MST Exam Scheduler (Lunch time allowed; MST 2 shown only after MST 1) ---
+            // --- Lunch Break Editor ---
+            item {
+                val lunchWindow by viewModel.lunchWindow.collectAsState()
+                val use12Hour by viewModel.use12HourClock.collectAsState()
+                var lunchStartInput by remember(lunchWindow, use12Hour) {
+                    mutableStateOf(formatSingleTime12Hour(lunchWindow.first, use12Hour))
+                }
+                var lunchEndInput by remember(lunchWindow, use12Hour) {
+                    mutableStateOf(formatSingleTime12Hour(lunchWindow.second, use12Hour))
+                }
+                var lunchErrorText by remember { mutableStateOf<String?>(null) }
+
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(14.dp),
+                    colors = CardDefaults.cardColors(containerColor = SurfaceDark)
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Text(
+                            text = "Lunch Break Window",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = TextPrimaryDark
+                        )
+                        Text(
+                            text = "Current: $lunchWindowLabel",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = TextSecondaryDark
+                        )
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            OutlinedTextField(
+                                value = lunchStartInput,
+                                onValueChange = { lunchStartInput = it },
+                                label = { Text("Start (e.g. 01:35 PM)") },
+                                singleLine = true,
+                                modifier = Modifier.weight(1f)
+                            )
+                            OutlinedTextField(
+                                value = lunchEndInput,
+                                onValueChange = { lunchEndInput = it },
+                                label = { Text("End (e.g. 02:30 PM)") },
+                                singleLine = true,
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+
+                        if (lunchErrorText != null) {
+                            Text(
+                                text = lunchErrorText!!,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.error
+                            )
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            OutlinedButton(
+                                onClick = {
+                                    viewModel.setLunchWindow(815, 870)
+                                    lunchErrorText = null
+                                    onShowMessage("Reset lunch window to 01:35 PM – 02:30 PM")
+                                },
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Text("Reset Default")
+                            }
+                            Button(
+                                onClick = {
+                                    val startMins = parseTimeStringToMinutes(lunchStartInput, use12Hour)
+                                    val endMins = parseTimeStringToMinutes(lunchEndInput, use12Hour)
+                                    if (startMins != null && endMins != null && endMins > startMins) {
+                                        viewModel.setLunchWindow(startMins, endMins)
+                                        lunchErrorText = null
+                                        onShowMessage("Updated lunch window.")
+                                    } else {
+                                        lunchErrorText = "Invalid time format or end time must be after start time."
+                                    }
+                                },
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Text("Save Lunch")
+                            }
+                        }
+                    }
+                }
+            }
+
+            // --- MST Exam Scheduler ---
             item {
                 Card(
                     modifier = Modifier.fillMaxWidth(),
@@ -241,7 +361,7 @@ fun ScheduleAndMstScreen(
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         Text(
-                            text = "Add MST Exam Date & Time Slot",
+                            text = if (editingExam != null) "Edit MST Exam" else "Add MST Exam Date & Time Slot",
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.SemiBold,
                             color = TextPrimaryDark
@@ -252,7 +372,13 @@ fun ScheduleAndMstScreen(
                             color = TextSecondaryDark
                         )
 
-                        if (state.subjects.isNotEmpty()) {
+                        if (state.subjects.isEmpty()) {
+                            Text(
+                                text = "No subjects available. Add a subject first to schedule MST exams.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.error
+                            )
+                        } else {
                             LazyRow(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -276,7 +402,7 @@ fun ScheduleAndMstScreen(
                                 onClick = { mstNumber = 1 },
                                 label = { Text("MST 1") }
                             )
-                            if (hasMst1Happened) {
+                            if (canSelectMst2) {
                                 FilterChip(
                                     selected = mstNumber == 2,
                                     onClick = { mstNumber = 2 },
@@ -306,16 +432,35 @@ fun ScheduleAndMstScreen(
                                 imeAction = ImeAction.Done
                             ),
                             keyboardActions = KeyboardActions(
-                                onDone = { saveMstExamAction() }
+                                onDone = { saveOrUpdateMstExamAction() }
                             ),
                             modifier = Modifier.fillMaxWidth()
                         )
 
-                        Button(
-                            onClick = saveMstExamAction,
-                            modifier = Modifier.fillMaxWidth()
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Text("Save MST Exam")
+                            if (editingExam != null) {
+                                OutlinedButton(
+                                    onClick = {
+                                        editingExam = null
+                                        examDateInput = LocalDate.now().plusDays(1).toString()
+                                        timeSlotInput = "01:45 PM - 02:30 PM"
+                                        mstNumber = 1
+                                    },
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Text("Cancel Edit")
+                                }
+                            }
+                            Button(
+                                onClick = saveOrUpdateMstExamAction,
+                                modifier = Modifier.weight(1f),
+                                enabled = state.subjects.isNotEmpty()
+                            ) {
+                                Text(if (editingExam != null) "Update MST Exam" else "Save MST Exam")
+                            }
                         }
                     }
                 }
@@ -371,22 +516,80 @@ fun ScheduleAndMstScreen(
                     shape = RoundedCornerShape(10.dp),
                     colors = CardDefaults.cardColors(containerColor = SurfaceDark)
                 ) {
-                    Column(modifier = Modifier.padding(12.dp)) {
-                        Text(
-                            text = "MST ${exam.mstNumber}: $subjectName",
-                            style = MaterialTheme.typography.bodyMedium,
-                            fontWeight = FontWeight.SemiBold,
-                            color = TextPrimaryDark
-                        )
-                        Text(
-                            text = "${LocalDate.ofEpochDay(exam.examEpochDay)} • ${exam.timeSlotLabel}",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = TextSecondaryDark
-                        )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(12.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "MST ${exam.mstNumber}: $subjectName",
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = TextPrimaryDark
+                            )
+                            Text(
+                                text = "${LocalDate.ofEpochDay(exam.examEpochDay)} • ${exam.timeSlotLabel}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = TextSecondaryDark
+                            )
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            TextButton(
+                                onClick = {
+                                    selectedSubjectId = exam.subjectId
+                                    mstNumber = exam.mstNumber
+                                    examDateInput = LocalDate.ofEpochDay(exam.examEpochDay).toString()
+                                    timeSlotInput = exam.timeSlotLabel
+                                    editingExam = exam
+                                }
+                            ) {
+                                Text("Edit")
+                            }
+                            TextButton(
+                                onClick = { examToDelete = exam }
+                            ) {
+                                Text("Delete", color = MaterialTheme.colorScheme.error)
+                            }
+                        }
                     }
                 }
             }
         }
+    }
+
+    if (examToDelete != null) {
+        val exam = examToDelete!!
+        AlertDialog(
+            onDismissRequest = { examToDelete = null },
+            containerColor = SurfaceDark,
+            title = { Text("Delete MST Exam?", color = TextPrimaryDark) },
+            text = { Text("Are you sure you want to delete this scheduled MST exam?", color = TextSecondaryDark) },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        viewModel.deleteMstExam(exam)
+                        if (editingExam?.id == exam.id) {
+                            editingExam = null
+                            examDateInput = LocalDate.now().plusDays(1).toString()
+                            timeSlotInput = "01:45 PM - 02:30 PM"
+                            mstNumber = 1
+                        }
+                        examToDelete = null
+                        onShowMessage("Deleted MST exam.")
+                    }
+                ) {
+                    Text("Delete")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { examToDelete = null }) {
+                    Text("Cancel", color = TextSecondaryDark)
+                }
+            }
+        )
     }
 
     if (pendingRestoreJson != null) {

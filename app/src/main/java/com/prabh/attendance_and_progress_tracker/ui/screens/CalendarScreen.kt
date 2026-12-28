@@ -23,6 +23,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -31,10 +32,13 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
+import com.prabh.attendance_and_progress_tracker.ui.theme.AccentPrimary
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -106,6 +110,11 @@ fun CalendarScreen(
         .firstOrNull { it.epochDay == selectedEpochDay }
         ?.label
         ?: if (selectedEpochDay in deviceHolidayEpochDays) "Device Calendar Holiday" else null
+
+    var showHolidayDialog by remember { mutableStateOf(false) }
+    var holidayInputLabel by remember { mutableStateOf("Holiday") }
+    val isCustomHoliday = selectedEpochDay in customHolidayDays
+    val existingHoliday = state.holidays.firstOrNull { it.epochDay == selectedEpochDay }
 
     Scaffold(
         containerColor = BackgroundDark,
@@ -285,17 +294,38 @@ fun CalendarScreen(
                             )
                         }
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Button(
-                                onClick = { viewModel.toggleHoliday(selectedEpochDay) },
-                                modifier = Modifier.weight(1f)
-                            ) {
-                                Text(if (selectedEpochDay in customHolidayDays) "Unmark Holiday" else "Mark Holiday")
+                            if (isCustomHoliday) {
+                                Button(
+                                    onClick = {
+                                        holidayInputLabel = existingHoliday?.label ?: "Holiday"
+                                        showHolidayDialog = true
+                                    },
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Text("Edit Holiday")
+                                }
+                                OutlinedButton(
+                                    onClick = { viewModel.removeHoliday(selectedEpochDay) },
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Text("Unmark")
+                                }
+                            } else {
+                                Button(
+                                    onClick = {
+                                        holidayInputLabel = "Holiday"
+                                        showHolidayDialog = true
+                                    },
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Text("Mark Holiday")
+                                }
                             }
                             OutlinedButton(
                                 onClick = { onRequestCalendarSync(currentMonth) },
                                 modifier = Modifier.weight(1f)
                             ) {
-                                Text("Sync OS Calendar")
+                                Text("Sync OS")
                             }
                         }
                     }
@@ -384,5 +414,50 @@ fun CalendarScreen(
                 }
             }
         }
+    }
+
+    if (showHolidayDialog) {
+        AlertDialog(
+            onDismissRequest = { showHolidayDialog = false },
+            containerColor = SurfaceDark,
+            title = {
+                Text(
+                    text = if (isCustomHoliday) "Edit Holiday Label" else "Mark Holiday",
+                    color = TextPrimaryDark,
+                    fontWeight = FontWeight.SemiBold
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "Date: $selectedDate",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = TextSecondaryDark
+                    )
+                    OutlinedTextField(
+                        value = holidayInputLabel,
+                        onValueChange = { holidayInputLabel = it },
+                        label = { Text("Holiday Label (e.g. Diwali)") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        viewModel.setHoliday(selectedEpochDay, holidayInputLabel)
+                        showHolidayDialog = false
+                    }
+                ) {
+                    Text("Save")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showHolidayDialog = false }) {
+                    Text("Cancel", color = AccentPrimary)
+                }
+            }
+        )
     }
 }

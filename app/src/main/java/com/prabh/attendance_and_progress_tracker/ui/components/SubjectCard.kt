@@ -11,6 +11,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -22,6 +24,7 @@ import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -136,15 +139,28 @@ fun SubjectCard(
                 Spacer(modifier = Modifier.width(12.dp))
 
                 Column(horizontalAlignment = Alignment.End) {
-                    Text(
-                        text = "${String.format(Locale.US, "%.1f", percentage)}%",
-                        style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.Bold,
-                        color = statusColor
-                    )
+                    Box(
+                        modifier = Modifier.size(56.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        CircularProgressIndicator(
+                            progress = { (percentage / 100.0).toFloat().coerceIn(0f, 1f) },
+                            modifier = Modifier.fillMaxSize(),
+                            color = statusColor,
+                            trackColor = SurfaceElevatedDark,
+                            strokeWidth = 5.dp
+                        )
+                        Text(
+                            text = "${percentage.toInt()}%",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = TextPrimaryDark
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(4.dp))
                     Text(
                         text = "$attended/$conducted",
-                        style = MaterialTheme.typography.labelMedium,
+                        style = MaterialTheme.typography.labelSmall,
                         color = TextSecondaryDark
                     )
                 }
@@ -159,52 +175,57 @@ fun SubjectCard(
 
             Spacer(modifier = Modifier.height(12.dp))
 
+            Spacer(modifier = Modifier.height(12.dp))
+
+            val canMarkToday = !item.isLockedToday && item.latestStatusToday == null
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                InteractiveActionButton(
+                    label = "Present",
+                    activeColor = SafeGreen,
+                    isSelected = item.latestStatusToday == AttendanceStatus.PRESENT,
+                    enabled = canMarkToday,
+                    onClick = { onMarkAttendance(AttendanceStatus.PRESENT) },
+                    modifier = Modifier.weight(1f)
+                )
+                InteractiveActionButton(
+                    label = "Absent",
+                    activeColor = DangerRed,
+                    isSelected = item.latestStatusToday == AttendanceStatus.ABSENT,
+                    enabled = canMarkToday,
+                    onClick = { onMarkAttendance(AttendanceStatus.ABSENT) },
+                    modifier = Modifier.weight(1f)
+                )
+                InteractiveActionButton(
+                    label = "Cancel",
+                    activeColor = WarningAmber,
+                    isSelected = item.latestStatusToday == AttendanceStatus.CANCELLED,
+                    enabled = canMarkToday,
+                    onClick = { onMarkAttendance(AttendanceStatus.CANCELLED) },
+                    modifier = Modifier.weight(1f)
+                )
+            }
+
             if (item.isLockedToday && item.latestStatusToday != null) {
+                Spacer(modifier = Modifier.height(8.dp))
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(
-                            imageVector = Icons.Default.Lock,
-                            contentDescription = "Locked",
-                            tint = LockedSlate,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = "Today marked: ${item.latestStatusToday.name} (Locked)",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = LockedSlate
-                        )
-                    }
-                }
-            } else {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    InteractiveActionButton(
-                        label = "Present",
-                        activeColor = SafeGreen,
-                        isSelected = item.latestStatusToday == AttendanceStatus.PRESENT,
-                        onClick = { onMarkAttendance(AttendanceStatus.PRESENT) },
-                        modifier = Modifier.weight(1f)
+                    Icon(
+                        imageVector = Icons.Default.Lock,
+                        contentDescription = "Locked",
+                        tint = LockedSlate,
+                        modifier = Modifier.size(14.dp)
                     )
-                    InteractiveActionButton(
-                        label = "Absent",
-                        activeColor = DangerRed,
-                        isSelected = item.latestStatusToday == AttendanceStatus.ABSENT,
-                        onClick = { onMarkAttendance(AttendanceStatus.ABSENT) },
-                        modifier = Modifier.weight(1f)
-                    )
-                    InteractiveActionButton(
-                        label = "Cancel",
-                        activeColor = WarningAmber,
-                        isSelected = item.latestStatusToday == AttendanceStatus.CANCELLED,
-                        onClick = { onMarkAttendance(AttendanceStatus.CANCELLED) },
-                        modifier = Modifier.weight(1f)
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text(
+                        text = "Today marked: ${item.latestStatusToday.name} (Locked)",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = LockedSlate
                     )
                 }
             }
@@ -217,34 +238,46 @@ private fun InteractiveActionButton(
     label: String,
     activeColor: Color,
     isSelected: Boolean,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    onClick: () -> Unit
 ) {
     val haptics = LocalHapticFeedback.current
     val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
 
     val scale by animateFloatAsState(
-        targetValue = if (isPressed) 0.93f else 1f,
+        targetValue = if (enabled && isPressed) 0.93f else 1f,
         animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy),
         label = "buttonScale"
     )
 
     val containerColor by animateColorAsState(
-        targetValue = if (isSelected) activeColor.copy(alpha = 0.25f) else SurfaceElevatedDark,
+        targetValue = when {
+            isSelected -> activeColor.copy(alpha = 0.25f)
+            !enabled -> SurfaceElevatedDark.copy(alpha = 0.5f)
+            else -> SurfaceElevatedDark
+        },
         label = "buttonContainer"
     )
 
     val contentColor by animateColorAsState(
-        targetValue = if (isSelected) activeColor else TextPrimaryDark,
+        targetValue = when {
+            isSelected -> activeColor
+            !enabled -> TextSecondaryDark.copy(alpha = 0.5f)
+            else -> TextPrimaryDark
+        },
         label = "buttonContent"
     )
 
     OutlinedButton(
         onClick = {
-            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-            onClick()
+            if (enabled) {
+                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                onClick()
+            }
         },
+        enabled = enabled,
         interactionSource = interactionSource,
         modifier = modifier
             .height(38.dp)
@@ -253,10 +286,19 @@ private fun InteractiveActionButton(
                 scaleY = scale
             },
         shape = RoundedCornerShape(10.dp),
-        border = BorderStroke(1.dp, if (isSelected) activeColor else BorderSubtleDark),
+        border = BorderStroke(
+            1.dp,
+            when {
+                isSelected -> activeColor
+                !enabled -> BorderSubtleDark.copy(alpha = 0.3f)
+                else -> BorderSubtleDark
+            }
+        ),
         colors = ButtonDefaults.outlinedButtonColors(
             containerColor = containerColor,
-            contentColor = contentColor
+            contentColor = contentColor,
+            disabledContainerColor = containerColor,
+            disabledContentColor = contentColor
         )
     ) {
         Text(

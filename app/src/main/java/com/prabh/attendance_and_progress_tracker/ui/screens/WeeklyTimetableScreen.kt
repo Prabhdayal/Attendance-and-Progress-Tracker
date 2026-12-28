@@ -123,13 +123,14 @@ fun WeeklyTimetableScreen(
             items(8) { index ->
                 val lectureNum = index + 1
                 if (lectureNum == 6) {
+                    val lunchWindowLabel by viewModel.lunchWindowLabel.collectAsState()
                     Card(
                         modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(8.dp),
                         colors = CardDefaults.cardColors(containerColor = SurfaceElevatedDark)
                     ) {
                         Text(
-                            text = "Lunch Break (01:35 PM – 02:30 PM)",
+                            text = "Lunch Break ($lunchWindowLabel)",
                             color = MaterialTheme.colorScheme.primary,
                             style = MaterialTheme.typography.labelMedium,
                             modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)

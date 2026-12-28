@@ -23,17 +23,39 @@ class AppPreferences(context: Context) {
     }
 
     fun getLunchStartMinutes(): Int =
-        prefs.getInt(KEY_LUNCH_START_MINUTES, DEFAULT_LUNCH_START_MINUTES)
+        prefs.getInt(KEY_LUNCH_START_MINUTES, DEFAULT_LUNCH_START_MINUTES).coerceIn(0, 1439)
 
     fun setLunchStartMinutes(minutes: Int) {
-        prefs.edit().putInt(KEY_LUNCH_START_MINUTES, minutes).apply()
+        val start = minutes.coerceIn(0, 1439)
+        val end = getLunchEndMinutes()
+        val validEnd = if (end <= start) (start + 55).coerceIn(0, 1439) else end
+        prefs.edit()
+            .putInt(KEY_LUNCH_START_MINUTES, start)
+            .putInt(KEY_LUNCH_END_MINUTES, validEnd)
+            .apply()
     }
 
     fun getLunchEndMinutes(): Int =
-        prefs.getInt(KEY_LUNCH_END_MINUTES, DEFAULT_LUNCH_END_MINUTES)
+        prefs.getInt(KEY_LUNCH_END_MINUTES, DEFAULT_LUNCH_END_MINUTES).coerceIn(0, 1439)
 
     fun setLunchEndMinutes(minutes: Int) {
-        prefs.edit().putInt(KEY_LUNCH_END_MINUTES, minutes).apply()
+        val end = minutes.coerceIn(0, 1439)
+        val start = getLunchStartMinutes()
+        val validStart = if (end <= start) (end - 55).coerceIn(0, 1439) else start
+        prefs.edit()
+            .putInt(KEY_LUNCH_START_MINUTES, validStart)
+            .putInt(KEY_LUNCH_END_MINUTES, end)
+            .apply()
+    }
+
+    fun setLunchWindow(startMinutes: Int, endMinutes: Int) {
+        val clampedStart = startMinutes.coerceIn(0, 1439)
+        val clampedEnd = endMinutes.coerceIn(0, 1439)
+        val validEnd = if (clampedEnd <= clampedStart) (clampedStart + 55).coerceIn(0, 1439) else clampedEnd
+        prefs.edit()
+            .putInt(KEY_LUNCH_START_MINUTES, clampedStart)
+            .putInt(KEY_LUNCH_END_MINUTES, validEnd)
+            .apply()
     }
 
     companion object {

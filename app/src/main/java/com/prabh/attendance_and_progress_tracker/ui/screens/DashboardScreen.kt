@@ -205,7 +205,9 @@ fun DashboardScreen(
                     SubjectCard(
                         item = item,
                         onMarkAttendance = { status: AttendanceStatus ->
-                            viewModel.markAttendanceForToday(item.subject.id, status)
+                            if (!item.isLockedToday && item.latestStatusToday == null) {
+                                viewModel.markAttendanceForToday(item.subject.id, status)
+                            }
                         },
                         onOpenDetails = { onSubjectClick(item.subject.id) }
                     )
