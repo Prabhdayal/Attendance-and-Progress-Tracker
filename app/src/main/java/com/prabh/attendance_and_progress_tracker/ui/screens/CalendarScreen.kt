@@ -13,7 +13,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
@@ -72,15 +71,17 @@ fun CalendarScreen(
     onBack: () -> Unit,
     deviceHolidayEpochDays: Set<Long> = emptySet(),
     currentMonth: YearMonth = YearMonth.now(),
-    onMonthChange:(YearMonth) -> Unit = {},
+    onMonthChange: (YearMonth) -> Unit = {},
     onRequestCalendarSync: (YearMonth) -> Unit = {}
 ) {
     val state by viewModel.uiState.collectAsState()
-    var currentMonth by remember { mutableStateOf(YearMonth.now()) }
     var selectedDate by remember { mutableStateOf(LocalDate.now()) }
 
     val subjectsById = remember(state.subjects) {
         state.subjects.associateBy { it.subject.id }
+    }
+    val slotsByDay = remember(state.timetableSlots) {
+        state.timetableSlots.groupBy { it.dayOfWeek }
     }
     val customHolidayDays = remember(state.holidays) {
         state.holidays.map { it.epochDay }.toSet()
@@ -97,10 +98,8 @@ fun CalendarScreen(
 
     val selectedEpochDay = selectedDate.toEpochDay()
     val selectedDayOfWeek = selectedDate.dayOfWeek.value // 1=Mon..7=Sun
-    val selectedSlots = remember(state.timetableSlots, selectedDayOfWeek) {
-        state.timetableSlots
-            .filter { it.dayOfWeek == selectedDayOfWeek }
-            .sortedBy { it.lectureNumber }
+    val selectedSlots = remember(slotsByDay, selectedDayOfWeek) {
+        slotsByDay[selectedDayOfWeek].orEmpty().sortedBy { it.lectureNumber }
     }
     val isSelectedHoliday = selectedEpochDay in allHolidayDays
     val selectedHolidayLabel = state.holidays
@@ -142,7 +141,7 @@ fun CalendarScreen(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    IconButton(onClick = { currentMonth = currentMonth.minusMonths(1) }) {
+                    IconButton(onClick = { onMonthChange(currentMonth.minusMonths(1)) }) {
                         Icon(
                             Icons.AutoMirrored.Filled.KeyboardArrowLeft,
                             contentDescription = "Previous Month",
@@ -155,7 +154,7 @@ fun CalendarScreen(
                         fontWeight = FontWeight.Bold,
                         color = TextPrimaryDark
                     )
-                    IconButton(onClick = { currentMonth = currentMonth.plusMonths(1) }) {
+                    IconButton(onClick = { onMonthChange(currentMonth.plusMonths(1)) }) {
                         Icon(
                             Icons.AutoMirrored.Filled.KeyboardArrowRight,
                             contentDescription = "Next Month",
@@ -202,15 +201,14 @@ fun CalendarScreen(
                                     val isSelected = date == selectedDate
                                     val isHoliday = epochDay in allHolidayDays
 
-                                    val subjectColors = state.timetableSlots
-                                        .filter { it.dayOfWeek == date.dayOfWeek.value }
+                                    val subjectColors = slotsByDay[date.dayOfWeek.value]
+                                        .orEmpty()
                                         .mapNotNull { subjectsById[it.subjectId]?.subject?.colorHex }
                                         .distinct()
 
                                     val ringColor = when {
                                         isHoliday -> WarningAmber
-                                        subjectColors.size == 1 -> Color(subjectColors.first())
-                                        subjectColors.size > 1 -> Color(subjectColors.first())
+                                        subjectColors.isNotEmpty() -> Color(subjectColors.first())
                                         else -> Color.Transparent
                                     }
 
@@ -294,7 +292,7 @@ fun CalendarScreen(
                                 Text(if (selectedEpochDay in customHolidayDays) "Unmark Holiday" else "Mark Holiday")
                             }
                             OutlinedButton(
-                                onClick = {onRequestCalendarSync(currentMonth)},
+                                onClick = { onRequestCalendarSync(currentMonth) },
                                 modifier = Modifier.weight(1f)
                             ) {
                                 Text("Sync OS Calendar")

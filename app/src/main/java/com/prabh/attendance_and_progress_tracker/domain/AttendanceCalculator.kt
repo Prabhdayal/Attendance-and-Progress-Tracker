@@ -55,7 +55,7 @@ object AttendanceCalculator{
                     it.status == AttendanceStatus.ABSENT ||
                     it.isMstBenefit
         }
-        
+
         // Safe bunks: totalPresent / (totalConducted + b) >= targetFraction
         // => b <= (totalPresent / targetFraction) - totalConducted
         val safeBunks = if (currentPercent >= targetPercentage) {

@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
@@ -74,6 +75,9 @@ fun ScheduleAndMstScreen(
     val scope = rememberCoroutineScope()
     val keyboardController = LocalSoftwareKeyboardController.current
     val state by viewModel.uiState.collectAsState()
+    val lunchWindowLabel = remember(viewModel.lunchWindow) {
+        viewModel.lunchWindow.toString()
+    }
 
     var semesterInput by remember(state.semesterType) {
         mutableStateOf(if (state.semesterType == SemesterType.EVEN) "2" else "1")
@@ -88,8 +92,17 @@ fun ScheduleAndMstScreen(
     } ?: state.semesterType
     val derivedBonus = if (derivedSemesterType == SemesterType.EVEN) 6 else 4
 
-    var selectedSubjectId by remember(state.subjects) {
+    var selectedSubjectId by remember {
         mutableLongStateOf(state.subjects.firstOrNull()?.subject?.id ?: 0L)
+    }
+
+    LaunchedEffect(state.subjects) {
+        val ids = state.subjects.map { it.subject.id }
+        if (ids.isEmpty()) {
+            selectedSubjectId = 0L
+        } else if (selectedSubjectId !in ids) {
+            selectedSubjectId = ids.first()
+        }
     }
 
     // MST 2 is shown only after MST 1 has happened (scheduled on or before today) for the selected subject
@@ -256,18 +269,24 @@ fun ScheduleAndMstScreen(
                             color = TextPrimaryDark
                         )
                         Text(
-                            text = "Lunch break (01:35 PM – 02:30 PM) is bypassed for MST slots.",
+                            text = "Lunch break ($lunchWindowLabel) is bypassed for MST slots.",
                             style = MaterialTheme.typography.bodySmall,
                             color = TextSecondaryDark
                         )
 
                         if (state.subjects.isNotEmpty()) {
-                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                state.subjects.take(4).forEach { item ->
+                            LazyRow(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                items(
+                                    items = state.subjects,
+                                    key = { it.subject.id }
+                                ) { item ->
                                     FilterChip(
                                         selected = selectedSubjectId == item.subject.id,
                                         onClick = { selectedSubjectId = item.subject.id },
-                                        label = { Text(item.subject.name.take(12)) }
+                                        label = { Text(item.subject.name) }
                                     )
                                 }
                             }

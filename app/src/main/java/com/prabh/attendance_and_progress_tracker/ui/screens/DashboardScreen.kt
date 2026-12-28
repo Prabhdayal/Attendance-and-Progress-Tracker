@@ -64,9 +64,18 @@ fun DashboardScreen(
     var showAddDialog by remember { mutableStateOf(false) }
     var showSemesterDialog by remember { mutableStateOf(false) }
 
+    val targetThreshold = remember(state.subjects) {
+        if (state.subjects.isEmpty()) {
+            75.0
+        } else {
+            state.subjects.minOf { it.subject.targetPercentage }
+        }
+    }
+    val warningThreshold = (targetThreshold - 5.0).coerceAtLeast(0.0)
+
     val overallColor = when {
-        state.overallPercentage >= 75.0 -> SafeGreen
-        state.overallPercentage >= 70.0 -> WarningAmber
+        state.overallPercentage >= targetThreshold -> SafeGreen
+        state.overallPercentage >= warningThreshold -> WarningAmber
         else -> MaterialTheme.colorScheme.error
     }
 
@@ -165,7 +174,7 @@ fun DashboardScreen(
                         }
 
                         Text(
-                            text = "Target: 75.0% • ${state.subjects.size} subject(s) tracked",
+                            text = "Target: ${String.format(Locale.US, "%.1f", targetThreshold)}% • ${state.subjects.size} subject(s) tracked",
                             style = MaterialTheme.typography.bodySmall,
                             color = TextSecondaryDark
                         )
@@ -255,11 +264,11 @@ fun DashboardScreen(
     if (showAddDialog) {
         AddSubjectDialog(
             onDismiss = { showAddDialog = false },
-            onConfirm = { name, code, isLab ->
+            onConfirm = { name, code, isLab, roomLocation ->
                 viewModel.addSubject(
                     name = name,
                     code = code,
-                    roomLocation = "",
+                    roomLocation = roomLocation,
                     isLab = isLab
                 )
             }

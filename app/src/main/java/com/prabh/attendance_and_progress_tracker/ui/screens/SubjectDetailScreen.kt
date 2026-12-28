@@ -53,6 +53,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.prabh.attendance_and_progress_tracker.data.local.AttendanceStatus
 import com.prabh.attendance_and_progress_tracker.data.local.TimetableEntity
+import com.prabh.attendance_and_progress_tracker.domain.AttendanceCalculator
 import com.prabh.attendance_and_progress_tracker.domain.SemesterType
 import com.prabh.attendance_and_progress_tracker.ui.theme.BackgroundDark
 import com.prabh.attendance_and_progress_tracker.ui.theme.DangerRed
@@ -96,74 +97,46 @@ fun SubjectDetailScreen(
         .filter { it.subjectId == subjectId }
         .sortedWith(compareBy({ it.dayOfWeek }, { it.lectureNumber }, { it.startMinutesOfDay }))
 
+    val summary = item.summary
     val bonusLectures = if (state.semesterType == SemesterType.EVEN) 6 else 4
-    val bonusAttended = item.exactAttendedClasses + bonusLectures
-    val bonusConducted = item.exactConductedClasses + bonusLectures
-    val bonusPercentage = if (bonusConducted == 0) {
-        100.0
-    } else {
-        (bonusAttended.toDouble() / bonusConducted.toDouble()) * 100.0
-    }
-    val targetPercent = subject.targetPercentage.toDouble()
-    val targetRatio = targetPercent / 100.0
+    val targetPercent = subject.targetPercentage
 
-    val safeBunks = if (bonusConducted == 0 || bonusPercentage < targetPercent) {
-        0
-    } else {
-        kotlin.math.floor((bonusAttended - targetRatio * bonusConducted) / targetRatio)
-            .toInt()
-            .coerceAtLeast(0)
-    }
-
-    val classesNeeded = if (bonusConducted == 0 || bonusPercentage >= targetPercent) {
-        0
-    } else {
-        kotlin.math.ceil((targetRatio * bonusConducted - bonusAttended) / (1.0 - targetRatio))
-            .toInt()
-            .coerceAtLeast(0)
+    val noBonusSummary = remember(subjectLogs, targetPercent, state.semesterType) {
+        AttendanceCalculator.calculateAttendance(
+            logs = subjectLogs,
+            targetPercentage = targetPercent,
+            semesterType = state.semesterType,
+            applyMstBenefits = false
+        )
     }
 
     val bunkStatusText = when {
-        bonusConducted == 0 -> "No classes conducted yet."
-        bonusPercentage >= targetPercent -> "Safe to bunk $safeBunks lecture(s) while staying >= ${subject.targetPercentage}%."
-        else -> "Attend next $classesNeeded lecture(s) in a row to reach ${subject.targetPercentage}%."
-    }
+        summary.conductedClasses == 0 -> "No classes conducted yet."
+        summary.percentage >= targetPercent ->
+            "Safe to bunk ${summary.safeBunkClasses} lecture(s) while staying >= $targetPercent%."
 
-    val rawConducted = item.exactConductedClasses
-    val rawAttended = item.exactAttendedClasses
-    val rawPercentage = if (rawConducted == 0) {
-        100.0
-    } else {
-        (rawAttended.toDouble() / rawConducted.toDouble()) * 100.0
-    }
-
-    val rawSafeBunks = if (rawConducted == 0 || rawPercentage < targetPercent) {
-        0
-    } else {
-        kotlin.math.floor((rawAttended - targetRatio * rawConducted) / targetRatio)
-            .toInt()
-            .coerceAtLeast(0)
-    }
-
-    val rawClassesNeeded = if (rawConducted == 0 || rawPercentage >= targetPercent) {
-        0
-    } else {
-        kotlin.math.ceil((targetRatio * rawConducted - rawAttended) / (1.0 - targetRatio))
-            .toInt()
-            .coerceAtLeast(0)
+        else ->
+            "Attend next ${summary.classesNeededToTarget} lecture(s) in a row to reach $targetPercent%."
     }
 
     val rawBunkText = when {
-        rawConducted == 0 -> "No-bonus: no classes logged yet."
-        rawPercentage >= targetPercent -> "No-bonus: safe to bunk $rawSafeBunks lecture(s)."
-        else -> "No-bonus: need $rawClassesNeeded consecutive lecture(s)."
+        noBonusSummary.conductedClasses == 0 -> "No-bonus: no classes logged yet."
+        noBonusSummary.percentage >= targetPercent ->
+            "No-bonus: safe to bunk ${noBonusSummary.safeBunkClasses} lecture(s)."
+
+        else ->
+            "No-bonus: need ${noBonusSummary.classesNeededToTarget} consecutive lecture(s)."
     }
 
     var mst1 by remember(subject.id) { mutableStateOf(subject.mst1Marks?.toString() ?: "") }
     var mst2 by remember(subject.id) { mutableStateOf(subject.mst2Marks?.toString() ?: "") }
     var quiz1 by remember(subject.id) { mutableStateOf(subject.quiz1Marks?.toString() ?: "") }
     var quiz2 by remember(subject.id) { mutableStateOf(subject.quiz2Marks?.toString() ?: "") }
-    var assignment by remember(subject.id) { mutableStateOf(subject.assignmentMarks?.toString() ?: "") }
+    var assignment by remember(subject.id) {
+        mutableStateOf(
+            subject.assignmentMarks?.toString() ?: ""
+        )
+    }
     var marksSavedMessage by remember { mutableStateOf("") }
 
     val use12Hour by viewModel.use12HourClock.collectAsState()
@@ -230,10 +203,12 @@ fun SubjectDetailScreen(
                 startMinutesOfDay = startMins
             )
             if (updated) {
-                slotStatusMessage = "Updated ${DayOfWeek.of(selectedDay).name} • Lec $selectedLecture"
+                slotStatusMessage =
+                    "Updated ${DayOfWeek.of(selectedDay).name} • Lec $selectedLecture"
                 resetSlotForm()
             } else {
-                slotStatusMessage = "Blocked: Check Mon-Fri day, Lec 1-8, lunch, lab span, or slot collision."
+                slotStatusMessage =
+                    "Blocked: Check Mon-Fri day, Lec 1-8, lunch, lab span, or slot collision."
             }
         } else {
             val added = viewModel.addLectureSlot(
@@ -323,12 +298,18 @@ fun SubjectDetailScreen(
                             )
                         }
                         Text(
-                            text = "With +$bonusLectures bonus: $bonusAttended/$bonusConducted (${String.format(Locale.US, "%.1f", bonusPercentage)}%)",
+                            text = "With +$bonusLectures bonus: ${summary.attendedClasses}/${summary.conductedClasses} (${
+                                String.format(
+                                    Locale.US,
+                                    "%.1f",
+                                    summary.percentage
+                                )
+                            }%)",
                             style = MaterialTheme.typography.bodyMedium,
                             color = SafeGreen
                         )
                         Text(
-                            text = "Exact without bonus: ${item.exactAttendedClasses}/${item.exactConductedClasses}",
+                            text = "Exact without bonus: ${noBonusSummary.attendedClasses}/${noBonusSummary.conductedClasses}",
                             style = MaterialTheme.typography.bodySmall,
                             color = TextSecondaryDark
                         )
@@ -336,7 +317,7 @@ fun SubjectDetailScreen(
                             text = bunkStatusText,
                             style = MaterialTheme.typography.bodyMedium,
                             fontWeight = FontWeight.SemiBold,
-                            color = if (bonusPercentage >= targetPercent) SafeGreen else DangerRed
+                            color = if (summary.percentage >= targetPercent) SafeGreen else DangerRed
                         )
                         Text(
                             text = rawBunkText,
@@ -360,7 +341,13 @@ fun SubjectDetailScreen(
                             verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             Text(
-                                text = "Internal Marks (Total: ${String.format(Locale.US, "%.2f", item.internalMarksTotal)})",
+                                text = "Internal Marks (Total: ${
+                                    String.format(
+                                        Locale.US,
+                                        "%.2f",
+                                        item.internalMarksTotal
+                                    )
+                                })",
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.SemiBold,
                                 color = TextPrimaryDark
@@ -390,12 +377,17 @@ fun SubjectDetailScreen(
                                 )
                                 OutlinedTextField(
                                     value = mst2,
-                                    onValueChange = { if (mst1Entered) mst2 = sanitizeDecimalInput(it) },
+                                    onValueChange = {
+                                        if (mst1Entered) mst2 = sanitizeDecimalInput(it)
+                                    },
                                     label = { Text("MST 2") },
                                     enabled = mst1Entered,
                                     supportingText = {
                                         if (!mst1Entered) {
-                                            Text("Enter MST 1 first", style = MaterialTheme.typography.labelSmall)
+                                            Text(
+                                                "Enter MST 1 first",
+                                                style = MaterialTheme.typography.labelSmall
+                                            )
                                         }
                                     },
                                     singleLine = true,
@@ -494,9 +486,13 @@ fun SubjectDetailScreen(
                                 selected = use12Hour,
                                 onClick = {
                                     val nextUse12Hour = !use12Hour
-                                    val currentMins = toMinutesOfDay(startHour, startMinute, use12Hour, isPm)
+                                    val currentMins =
+                                        toMinutesOfDay(startHour, startMinute, use12Hour, isPm)
                                     viewModel.setUse12HourClock(nextUse12Hour)
-                                    val (h, m, pm) = splitMinutesToFields(currentMins, nextUse12Hour)
+                                    val (h, m, pm) = splitMinutesToFields(
+                                        currentMins,
+                                        nextUse12Hour
+                                    )
                                     startHour = h
                                     startMinute = m
                                     isPm = pm
@@ -509,7 +505,13 @@ fun SubjectDetailScreen(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            listOf(1 to "Mon", 2 to "Tue", 3 to "Wed", 4 to "Thu", 5 to "Fri").forEach { (dayNum, label) ->
+                            listOf(
+                                1 to "Mon",
+                                2 to "Tue",
+                                3 to "Wed",
+                                4 to "Thu",
+                                5 to "Fri"
+                            ).forEach { (dayNum, label) ->
                                 FilterChip(
                                     selected = selectedDay == dayNum,
                                     onClick = { selectedDay = dayNum },
@@ -532,7 +534,10 @@ fun SubjectDetailScreen(
                                     selected = selectedLecture == lec,
                                     onClick = {
                                         selectedLecture = lec
-                                        val (h, m, pm) = splitMinutesToFields(defaultMinutesForLecture(lec), use12Hour)
+                                        val (h, m, pm) = splitMinutesToFields(
+                                            defaultMinutesForLecture(lec),
+                                            use12Hour
+                                        )
                                         startHour = h
                                         startMinute = m
                                         isPm = pm
@@ -563,7 +568,10 @@ fun SubjectDetailScreen(
                                     selected = selectedLecture == lec,
                                     onClick = {
                                         selectedLecture = lec
-                                        val (h, m, pm) = splitMinutesToFields(defaultMinutesForLecture(lec), use12Hour)
+                                        val (h, m, pm) = splitMinutesToFields(
+                                            defaultMinutesForLecture(lec),
+                                            use12Hour
+                                        )
                                         startHour = h
                                         startMinute = m
                                         isPm = pm
@@ -684,7 +692,13 @@ fun SubjectDetailScreen(
                                             color = TextPrimaryDark
                                         )
                                         Text(
-                                            text = "${formatSlotTimeRange(slot.startMinutesOfDay, slot.durationMinutes, use12Hour)} • Room: ${slot.roomLocation.ifBlank { "—" }}",
+                                            text = "${
+                                                formatSlotTimeRange(
+                                                    slot.startMinutesOfDay,
+                                                    slot.durationMinutes,
+                                                    use12Hour
+                                                )
+                                            } • Room: ${slot.roomLocation.ifBlank { "—" }}",
                                             style = MaterialTheme.typography.bodySmall,
                                             color = TextSecondaryDark
                                         )
@@ -696,11 +710,15 @@ fun SubjectDetailScreen(
                                                 selectedDay = slot.dayOfWeek
                                                 selectedLecture = slot.lectureNumber
                                                 lectureRoom = slot.roomLocation
-                                                val (h, m, pm) = splitMinutesToFields(slot.startMinutesOfDay, use12Hour)
+                                                val (h, m, pm) = splitMinutesToFields(
+                                                    slot.startMinutesOfDay,
+                                                    use12Hour
+                                                )
                                                 startHour = h
                                                 startMinute = m
                                                 isPm = pm
-                                                slotStatusMessage = "Editing ${DayOfWeek.of(slot.dayOfWeek).name} • Lec ${slot.lectureNumber}"
+                                                slotStatusMessage =
+                                                    "Editing ${DayOfWeek.of(slot.dayOfWeek).name} • Lec ${slot.lectureNumber}"
                                             }
                                         ) {
                                             Icon(
@@ -716,7 +734,8 @@ fun SubjectDetailScreen(
                                                     resetSlotForm()
                                                 }
                                                 viewModel.deleteTimetableSlot(slot)
-                                                slotStatusMessage = "Deleted ${DayOfWeek.of(slot.dayOfWeek).name} • Lec ${slot.lectureNumber}"
+                                                slotStatusMessage =
+                                                    "Deleted ${DayOfWeek.of(slot.dayOfWeek).name} • Lec ${slot.lectureNumber}"
                                             }
                                         ) {
                                             Icon(
