@@ -17,11 +17,17 @@ fun isCalendarHolidayEvent(
     title: String,
     calendarDisplayName: String,
     description: String = "",
-    isAllDay: Boolean = true
+    isAllDay: Boolean = true,
+    ownerAccount: String = ""
 ): Boolean {
     val cleanTitle = title.lowercase().trim()
     val cleanCalName = calendarDisplayName.lowercase().trim()
     val cleanDesc = description.lowercase().trim()
+    val cleanOwner = ownerAccount.lowercase().trim()
+
+    if (cleanOwner.contains("#holiday@")) {
+        return true
+    }
 
     // 1. Personal exclusion keywords (birthdays, personal reminders, meetings, appointments, tasks)
     val exclusionKeywords = listOf(
@@ -100,10 +106,14 @@ suspend fun loadDeviceCalendarHolidayEpochDays(
         CalendarContract.Instances.TITLE,
         CalendarContract.Instances.STATUS,
         CalendarContract.Instances.CALENDAR_DISPLAY_NAME,
-        CalendarContract.Instances.DESCRIPTION
+        CalendarContract.Instances.DESCRIPTION,
+        CalendarContract.Instances.OWNER_ACCOUNT
     )
     val selection = "${CalendarContract.Instances.STATUS} != ?"
     val selectionArgs = arrayOf(CalendarContract.Instances.STATUS_CANCELED.toString())
+
+    val monthStartEpochDay = month.atDay(1).toEpochDay()
+    val monthEndEpochDay = month.atEndOfMonth().toEpochDay()
 
     val result = mutableSetOf<Long>()
     runCatching {
@@ -120,6 +130,7 @@ suspend fun loadDeviceCalendarHolidayEpochDays(
             val titleIdx = cursor.getColumnIndex(CalendarContract.Instances.TITLE)
             val calNameIdx = cursor.getColumnIndex(CalendarContract.Instances.CALENDAR_DISPLAY_NAME)
             val descIdx = cursor.getColumnIndex(CalendarContract.Instances.DESCRIPTION)
+            val ownerIdx = cursor.getColumnIndex(CalendarContract.Instances.OWNER_ACCOUNT)
 
             while (cursor.moveToNext()) {
                 if (beginIdx == -1) continue
@@ -127,8 +138,9 @@ suspend fun loadDeviceCalendarHolidayEpochDays(
                 val title = if (titleIdx != -1) cursor.getString(titleIdx).orEmpty() else ""
                 val calName = if (calNameIdx != -1) cursor.getString(calNameIdx).orEmpty() else ""
                 val desc = if (descIdx != -1) cursor.getString(descIdx).orEmpty() else ""
+                val owner = if (ownerIdx != -1) cursor.getString(ownerIdx).orEmpty() else ""
 
-                if (!isCalendarHolidayEvent(title, calName, desc, isAllDay)) continue
+                if (!isCalendarHolidayEvent(title, calName, desc, isAllDay, owner)) continue
 
                 val beginMillis = cursor.getLong(beginIdx)
                 val eventEndMillis = if (endIdx != -1) cursor.getLong(endIdx) else beginMillis
@@ -152,7 +164,9 @@ suspend fun loadDeviceCalendarHolidayEpochDays(
                     startDay to endDay
                 }
 
-                for (epochDay in startEpochDay..endEpochDay) {
+                val clampedStart = maxOf(startEpochDay, monthStartEpochDay)
+                val clampedEnd = minOf(endEpochDay, monthEndEpochDay)
+                for (epochDay in clampedStart..clampedEnd) {
                     result.add(epochDay)
                 }
             }
