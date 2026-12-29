@@ -27,12 +27,16 @@ object AttendanceCalculator {
         applyMstBenefits: Boolean = true
     ): AttendanceSummary {
         val validLogs = logs.filter { it.status != AttendanceStatus.CANCELLED }
-        val loggedPresent = validLogs.count { it.status == AttendanceStatus.PRESENT }
-        val loggedAbsent = validLogs.count { it.status == AttendanceStatus.ABSENT }
+        val loggedPresent = validLogs.count { it.status == AttendanceStatus.PRESENT || it.isMstBenefit }
+        val loggedConducted = validLogs.count {
+            it.status == AttendanceStatus.PRESENT ||
+                    it.status == AttendanceStatus.ABSENT ||
+                    it.isMstBenefit
+        }
 
         val benefitCredits = if (applyMstBenefits) semesterType.mstBenefitPerSubject else 0
         val totalPresent = loggedPresent + benefitCredits
-        val totalConducted = loggedPresent + loggedAbsent + benefitCredits
+        val totalConducted = loggedConducted + benefitCredits
 
         if (totalConducted == 0) {
             return AttendanceSummary(
