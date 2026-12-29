@@ -14,6 +14,8 @@ import com.prabh.attendance_and_progress_tracker.data.local.TimetableEntity
 import com.prabh.attendance_and_progress_tracker.data.repository.AttendanceRepository
 import com.prabh.attendance_and_progress_tracker.domain.AttendanceCalculator
 import com.prabh.attendance_and_progress_tracker.domain.AttendanceSummary
+import com.prabh.attendance_and_progress_tracker.domain.MorningCheckInDecision
+import com.prabh.attendance_and_progress_tracker.domain.MorningCheckInEvaluator
 import com.prabh.attendance_and_progress_tracker.domain.SemesterType
 import com.prabh.attendance_and_progress_tracker.ui.screens.DEFAULT_LUNCH_END_MINUTES
 import com.prabh.attendance_and_progress_tracker.ui.screens.DEFAULT_LUNCH_START_MINUTES
@@ -50,7 +52,8 @@ data class AttendanceUiState(
     val holidays: List<HolidayEntity> = emptyList(),
     val semesterNumber: Int = 5,
     val semesterType: SemesterType = SemesterType.ODD,
-    val overallPercentage: Double = 100.0
+    val overallPercentage: Double = 100.0,
+    val isLoaded: Boolean = false
 )
 
 class AttendanceViewModel(
@@ -118,16 +121,14 @@ class AttendanceViewModel(
                 applyMstBenefits = true
             )
 
-            // Exact conducted & attended classes without semester +4 / +6 bonus
-            val activeLogs = subjectLogs.filter { it.status != AttendanceStatus.CANCELLED }
-            val exactAttended = activeLogs.count {
-                it.status == AttendanceStatus.PRESENT || it.isMstBenefit
-            }
-            val exactConducted = activeLogs.count {
-                it.status == AttendanceStatus.PRESENT ||
-                        it.status == AttendanceStatus.ABSENT ||
-                        it.isMstBenefit
-            }
+            val rawSummary = AttendanceCalculator.calculateAttendance(
+                logs = subjectLogs,
+                targetPercentage = subject.targetPercentage,
+                semesterType = semesterType,
+                applyMstBenefits = false
+            )
+            val exactAttended = rawSummary.attendedClasses
+            val exactConducted = rawSummary.conductedClasses
 
             // No internal marks for lab subjects
             val internalTotal = if (subject.isLab) {
@@ -177,7 +178,8 @@ class AttendanceViewModel(
             holidays = holidays,
             semesterNumber = semesterNumber,
             semesterType = semesterType,
-            overallPercentage = overallPercent
+            overallPercentage = overallPercent,
+            isLoaded = true
         )
     }.stateIn(
         scope = viewModelScope,
@@ -271,10 +273,16 @@ class AttendanceViewModel(
 
     fun setLunchWindow(startMinutes: Int, endMinutes: Int) {
         if (endMinutes > startMinutes) {
-            preferences.setLunchStartMinutes(startMinutes)
-            preferences.setLunchEndMinutes(endMinutes)
-            lunchStartMinutesFlow.value = startMinutes
-            lunchEndMinutesFlow.value = endMinutes
+            preferences.setLunchWindow(startMinutes, endMinutes)
+            lunchStartMinutesFlow.value = preferences.getLunchStartMinutes()
+            lunchEndMinutesFlow.value = preferences.getLunchEndMinutes()
+        }
+    }
+
+    fun countSlotsOverlappingLunch(startMinutes: Int, endMinutes: Int): Int {
+        return uiState.value.timetableSlots.count { slot ->
+            val slotEnd = slot.startMinutesOfDay + slot.durationMinutes
+            slot.startMinutesOfDay < endMinutes && slotEnd > startMinutes
         }
     }
 
@@ -293,10 +301,18 @@ class AttendanceViewModel(
     private val _showCheckInDialog = MutableStateFlow(false)
     val showCheckInDialog: StateFlow<Boolean> = _showCheckInDialog.asStateFlow()
 
+    private val _checkInWindowExpired = MutableStateFlow(false)
+    val checkInWindowExpired: StateFlow<Boolean> = _checkInWindowExpired.asStateFlow()
+
+    private var snoozedCheckInEpochDay: Long? = null
+
     fun setCheckInEnabled(enabled: Boolean) {
         preferences.setCheckInEnabled(enabled)
         checkInEnabledFlow.value = enabled
-        if (!enabled) _showCheckInDialog.value = false
+        if (!enabled) {
+            _showCheckInDialog.value = false
+            _checkInWindowExpired.value = false
+        }
     }
 
     fun setCheckInTimeMinutes(minutes: Int) {
@@ -313,64 +329,60 @@ class AttendanceViewModel(
 
     fun resetCheckInDefaults() {
         setCheckInEnabled(true)
-        setCheckInTimeMinutes(450)
-        setCheckInTimeoutMinutes(20)
+        setCheckInTimeMinutes(AppPreferences.DEFAULT_CHECK_IN_TIME_MINUTES)
+        setCheckInTimeoutMinutes(AppPreferences.DEFAULT_CHECK_IN_TIMEOUT_MINUTES)
     }
 
     fun evaluateMorningCheckIn(
         currentDate: LocalDate = LocalDate.now(),
-        currentMinutesOfDay: Int = LocalTime.now().hour * 60 + LocalTime.now().minute,
-        onAutoAbsentNotification: ((String) -> Unit)? = null
+        currentMinutesOfDay: Int = LocalTime.now().hour * 60 + LocalTime.now().minute
     ) {
-        if (!preferences.isCheckInEnabled()) {
-            _showCheckInDialog.value = false
-            return
-        }
-
+        val state = uiState.value
         val todayEpochDay = currentDate.toEpochDay()
         val dayOfWeek = currentDate.dayOfWeek.value // 1 = Mon ... 5 = Fri
+        val hasClassesToday = state.timetableSlots.any { it.dayOfWeek == dayOfWeek }
+        val isHolidayToday = state.holidays.any { it.epochDay == todayEpochDay }
+        val hasMstExamToday = state.mstExams.any { it.examEpochDay == todayEpochDay }
 
-        if (dayOfWeek !in 1..5) {
-            _showCheckInDialog.value = false
-            return
-        }
+        val decision = MorningCheckInEvaluator.evaluate(
+            isLoaded = state.isLoaded,
+            isEnabled = preferences.isCheckInEnabled(),
+            dayOfWeek = dayOfWeek,
+            todayEpochDay = todayEpochDay,
+            hasClassesToday = hasClassesToday,
+            isHolidayToday = isHolidayToday,
+            hasMstExamToday = hasMstExamToday,
+            lastDismissedEpochDay = preferences.getLastCheckInDismissedEpochDay(),
+            snoozedEpochDay = snoozedCheckInEpochDay,
+            currentMinutesOfDay = currentMinutesOfDay,
+            checkInTimeMinutes = preferences.getCheckInTimeMinutes(),
+            timeoutMinutes = preferences.getCheckInTimeoutMinutes()
+        )
 
-        if (uiState.value.holidays.any { it.epochDay == todayEpochDay }) {
-            _showCheckInDialog.value = false
-            return
-        }
-
-        val todaySlots = uiState.value.timetableSlots.filter { it.dayOfWeek == dayOfWeek }
-        if (todaySlots.isEmpty()) {
-            _showCheckInDialog.value = false
-            return
-        }
-
-        if (preferences.getLastCheckInDismissedEpochDay() == todayEpochDay) {
-            _showCheckInDialog.value = false
-            return
-        }
-
-        val checkInMins = preferences.getCheckInTimeMinutes()
-        val timeoutMins = preferences.getCheckInTimeoutMinutes()
-        val expireMins = checkInMins + timeoutMins
-
-        if (currentMinutesOfDay >= checkInMins) {
-            if (currentMinutesOfDay <= expireMins) {
-                _showCheckInDialog.value = true
-            } else {
+        when (decision) {
+            MorningCheckInDecision.HIDE -> {
                 _showCheckInDialog.value = false
-                performMorningCheckInAutoAbsent(todayEpochDay, todaySlots, onAutoAbsentNotification)
+                _checkInWindowExpired.value = false
             }
-        } else {
-            _showCheckInDialog.value = false
+            MorningCheckInDecision.SHOW_ACTIVE -> {
+                _checkInWindowExpired.value = false
+                _showCheckInDialog.value = true
+            }
+            MorningCheckInDecision.SHOW_EXPIRED -> {
+                // Avoid silently locking every class absent on a late cold launch;
+                // prompt the user clearly to confirm or mark absent instead.
+                _checkInWindowExpired.value = true
+                _showCheckInDialog.value = true
+            }
         }
     }
 
-    fun confirmAttendingToday() {
-        val todayEpochDay = LocalDate.now().toEpochDay()
+    fun confirmAttendingToday(currentDate: LocalDate = LocalDate.now()) {
+        val todayEpochDay = currentDate.toEpochDay()
         preferences.setLastCheckInDismissedEpochDay(todayEpochDay)
+        snoozedCheckInEpochDay = null
         _showCheckInDialog.value = false
+        _checkInWindowExpired.value = false
     }
 
     fun markAllAbsentToday(
@@ -383,7 +395,8 @@ class AttendanceViewModel(
         performMorningCheckInAutoAbsent(todayEpochDay, slots, onNotification)
     }
 
-    fun dismissCheckInDialog() {
+    fun dismissCheckInDialog(currentDate: LocalDate = LocalDate.now()) {
+        snoozedCheckInEpochDay = currentDate.toEpochDay()
         _showCheckInDialog.value = false
     }
 
@@ -406,19 +419,21 @@ class AttendanceViewModel(
                         epochDay = todayEpochDay,
                         status = AttendanceStatus.ABSENT,
                         isLocked = true,
-                        note = "Auto-marked absent (Morning check-in timeout)"
+                        note = "Marked absent (Morning check-in)"
                     )
                     if (recorded) markedCount++
                 }
             }
 
             preferences.setLastCheckInDismissedEpochDay(todayEpochDay)
+            snoozedCheckInEpochDay = null
             _showCheckInDialog.value = false
+            _checkInWindowExpired.value = false
 
             val msg = if (markedCount > 0) {
-                "Morning check-in timeout passed: Auto-marked $markedCount scheduled class(es) absent today."
+                "Marked $markedCount scheduled class(es) absent today."
             } else {
-                "Morning check-in timeout passed: Scheduled classes checked."
+                "Scheduled classes were already logged today."
             }
             onNotification?.invoke(msg)
         }
@@ -727,6 +742,7 @@ class AttendanceViewModel(
                 if (root.has("checkInTimeoutMinutes")) {
                     setCheckInTimeoutMinutes(root.optInt("checkInTimeoutMinutes", checkInTimeoutMinutesFlow.value))
                 }
+                snoozedCheckInEpochDay = null
 
                 "Restored ${counts.subjects} subject(s), ${counts.slots} slot(s), ${counts.mstExams} MST(s), ${counts.logs} log(s), and ${counts.holidays} holiday(s)."
             }
@@ -806,7 +822,7 @@ class AttendanceViewModel(
         lectureNumber: Int,
         roomLocation: String,
         isLab: Boolean,
-        startMinutesOfDay: Int = defaultMinutesForLecture(lectureNumber),
+        startMinutesOfDay: Int = defaultMinutesForLecture(lectureNumber, lunchEndMinutesFlow.value),
         durationMinutes: Int = if (isLab) 110 else 55
     ): Boolean {
         if (hasSlotCollision(dayOfWeek, startMinutesOfDay, durationMinutes)) return false

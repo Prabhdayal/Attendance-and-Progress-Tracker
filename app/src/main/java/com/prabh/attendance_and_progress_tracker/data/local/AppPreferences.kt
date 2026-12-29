@@ -26,9 +26,9 @@ class AppPreferences(context: Context) {
         prefs.getInt(KEY_LUNCH_START_MINUTES, DEFAULT_LUNCH_START_MINUTES).coerceIn(0, 1439)
 
     fun setLunchStartMinutes(minutes: Int) {
-        val start = minutes.coerceIn(0, 1439)
+        val start = minutes.coerceIn(0, MAX_START_MINUTES)
         val end = getLunchEndMinutes()
-        val validEnd = if (end <= start) (start + 55).coerceIn(0, 1439) else end
+        val validEnd = if (end <= start) (start + 55).coerceIn(start + 1, MAX_END_MINUTES) else end
         prefs.edit()
             .putInt(KEY_LUNCH_START_MINUTES, start)
             .putInt(KEY_LUNCH_END_MINUTES, validEnd)
@@ -36,12 +36,12 @@ class AppPreferences(context: Context) {
     }
 
     fun getLunchEndMinutes(): Int =
-        prefs.getInt(KEY_LUNCH_END_MINUTES, DEFAULT_LUNCH_END_MINUTES).coerceIn(0, 1439)
+        prefs.getInt(KEY_LUNCH_END_MINUTES, DEFAULT_LUNCH_END_MINUTES).coerceIn(1, MAX_END_MINUTES)
 
     fun setLunchEndMinutes(minutes: Int) {
-        val end = minutes.coerceIn(0, 1439)
+        val end = minutes.coerceIn(1, MAX_END_MINUTES)
         val start = getLunchStartMinutes()
-        val validStart = if (end <= start) (end - 55).coerceIn(0, 1439) else start
+        val validStart = if (end <= start) (end - 55).coerceIn(0, end - 1) else start
         prefs.edit()
             .putInt(KEY_LUNCH_START_MINUTES, validStart)
             .putInt(KEY_LUNCH_END_MINUTES, end)
@@ -49,19 +49,23 @@ class AppPreferences(context: Context) {
     }
 
     fun setLunchWindow(startMinutes: Int, endMinutes: Int) {
-        val clampedStart = startMinutes.coerceIn(0, 1439)
-        val clampedEnd = endMinutes.coerceIn(0, 1439)
-        val validEnd = if (clampedEnd <= clampedStart) (clampedStart + 55).coerceIn(0, 1439) else clampedEnd
+        val clampedStart = startMinutes.coerceIn(0, MAX_START_MINUTES)
+        val clampedEnd = endMinutes.coerceIn(1, MAX_END_MINUTES)
+        val validEnd = if (clampedEnd <= clampedStart) {
+            (clampedStart + 55).coerceIn(clampedStart + 1, MAX_END_MINUTES)
+        } else {
+            clampedEnd
+        }
         prefs.edit()
             .putInt(KEY_LUNCH_START_MINUTES, clampedStart)
             .putInt(KEY_LUNCH_END_MINUTES, validEnd)
             .apply()
     }
 
-    fun getCheckInTimeMinutes(): Int = prefs.getInt(KEY_CHECK_IN_TIME_MINUTES, 450) // 7:30 AM
-    fun setCheckInTimeMinutes(minutes: Int) = prefs.edit().putInt(KEY_CHECK_IN_TIME_MINUTES, minutes.coerceIn(0, 1439)).apply()
+    fun getCheckInTimeMinutes(): Int = prefs.getInt(KEY_CHECK_IN_TIME_MINUTES, DEFAULT_CHECK_IN_TIME_MINUTES)
+    fun setCheckInTimeMinutes(minutes: Int) = prefs.edit().putInt(KEY_CHECK_IN_TIME_MINUTES, minutes.coerceIn(0, MAX_END_MINUTES)).apply()
 
-    fun getCheckInTimeoutMinutes(): Int = prefs.getInt(KEY_CHECK_IN_TIMEOUT_MINUTES, 20)
+    fun getCheckInTimeoutMinutes(): Int = prefs.getInt(KEY_CHECK_IN_TIMEOUT_MINUTES, DEFAULT_CHECK_IN_TIMEOUT_MINUTES)
     fun setCheckInTimeoutMinutes(minutes: Int) = prefs.edit().putInt(KEY_CHECK_IN_TIMEOUT_MINUTES, minutes.coerceIn(1, 180)).apply()
 
     fun isCheckInEnabled(): Boolean = prefs.getBoolean(KEY_CHECK_IN_ENABLED, true)
@@ -81,7 +85,11 @@ class AppPreferences(context: Context) {
         private const val KEY_CHECK_IN_ENABLED = "check_in_enabled"
         private const val KEY_CHECK_IN_DISMISSED_EPOCH_DAY = "check_in_dismissed_epoch_day"
         private const val DEFAULT_SEMESTER_NUMBER = 5 // Odd -> +4 by default
-        private const val DEFAULT_LUNCH_START_MINUTES = 815 // 01:35 PM
-        private const val DEFAULT_LUNCH_END_MINUTES = 870   // 02:30 PM
+        private const val MAX_START_MINUTES = 1438
+        private const val MAX_END_MINUTES = 1439
+        const val DEFAULT_LUNCH_START_MINUTES = 815 // 01:35 PM
+        const val DEFAULT_LUNCH_END_MINUTES = 870   // 02:30 PM
+        const val DEFAULT_CHECK_IN_TIME_MINUTES = 450 // 07:30 AM
+        const val DEFAULT_CHECK_IN_TIMEOUT_MINUTES = 20
     }
 }
