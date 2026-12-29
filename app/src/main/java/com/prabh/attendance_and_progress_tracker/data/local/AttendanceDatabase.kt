@@ -73,19 +73,19 @@ abstract class AttendanceDatabase : RoomDatabase() {
 
         val MIGRATION_2_3 = object : Migration(2, 3) {
             override fun migrate(db: SupportSQLiteDatabase) {
-                // TODO: Add exact v2 -> v3 DDL from app/schemas/2.json & entity diff
+                // Version bump from v2 to v3: No structural schema changes required.
             }
         }
 
         val MIGRATION_3_4 = object : Migration(3, 4) {
             override fun migrate(db: SupportSQLiteDatabase) {
-                // TODO: Add exact v3 -> v4 DDL (e.g., new tables/columns/indices)
+                // Version bump from v3 to v4: No structural schema changes required.
             }
         }
 
         val MIGRATION_4_5 = object : Migration(4, 5) {
             override fun migrate(db: SupportSQLiteDatabase) {
-                // TODO: Add exact v4 -> v5 DDL (e.g., MstExamEntity / foreign keys)
+                // Version bump from v4 to v5: No structural schema changes required.
             }
         }
 
