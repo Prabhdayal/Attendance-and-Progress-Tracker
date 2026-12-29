@@ -4,6 +4,7 @@ import com.prabh.attendance_and_progress_tracker.data.local.AttendanceLogEntity
 import com.prabh.attendance_and_progress_tracker.data.local.AttendanceStatus
 import com.prabh.attendance_and_progress_tracker.data.local.SubjectEntity
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class AttendanceCalculatorTest {
@@ -26,21 +27,73 @@ class AttendanceCalculatorTest {
     }
 
     @Test
-    fun testCalculateInternalMarks() {
+    fun testCalculateInternalMarks_andFallbacks() {
         val subject = SubjectEntity(
             name = "OS",
             mst1Marks = 15.0,
             mst2Marks = 17.0,
             quiz1Marks = 8.0,
-            quiz2Marks = 10.0, // max is 10.0
+            quiz2Marks = 10.0,
             assignmentMarks = 5.0
         )
-        // mstAverage = (15 + 17) / 2 = 16.0
-        // bestQuiz = 10.0
-        // assignment = 5.0
-        // total = 16.0 + 10.0 + 5.0 = 31.0
-        val internal = AttendanceCalculator.calculateInternalMarks(subject)
-        assertEquals(31.0, internal, 0.001)
+        assertEquals(31.0, AttendanceCalculator.calculateInternalMarks(subject), 0.001)
+
+        val mst1Only = SubjectEntity(name = "DBMS", mst1Marks = 14.0, quiz1Marks = 6.0)
+        assertEquals(20.0, AttendanceCalculator.calculateInternalMarks(mst1Only), 0.001)
+
+        val empty = SubjectEntity(name = "CN")
+        assertEquals(0.0, AttendanceCalculator.calculateInternalMarks(empty), 0.001)
+    }
+
+    @Test
+    fun testCalculateAttendance_zeroClassesNoBonus() {
+        val summary = AttendanceCalculator.calculateAttendance(
+            logs = emptyList(),
+            targetPercentage = 75.0,
+            semesterType = SemesterType.ODD,
+            applyMstBenefits = false
+        )
+        assertEquals(0, summary.attendedClasses)
+        assertEquals(0, summary.conductedClasses)
+        assertEquals(100.0, summary.percentage, 0.001)
+        assertEquals(0, summary.safeBunkClasses)
+        assertEquals(0, summary.classesNeededToTarget)
+    }
+
+    @Test
+    fun testCalculateAttendance_oddAndEvenBonusAndCancelledExcluded() {
+        val logs = listOf(
+            AttendanceLogEntity(subjectId = 1, epochDay = 1, status = AttendanceStatus.PRESENT),
+            AttendanceLogEntity(subjectId = 1, epochDay = 2, status = AttendanceStatus.ABSENT),
+            AttendanceLogEntity(subjectId = 1, epochDay = 3, status = AttendanceStatus.CANCELLED)
+        )
+
+        val oddSummary = AttendanceCalculator.calculateAttendance(logs, 75.0, SemesterType.ODD, applyMstBenefits = true)
+        assertEquals(5, oddSummary.attendedClasses) // 1 + 4
+        assertEquals(6, oddSummary.conductedClasses) // 2 + 4
+
+        val evenSummary = AttendanceCalculator.calculateAttendance(logs, 75.0, SemesterType.EVEN, applyMstBenefits = true)
+        assertEquals(7, evenSummary.attendedClasses) // 1 + 6
+        assertEquals(8, evenSummary.conductedClasses) // 2 + 6
+    }
+
+    @Test
+    fun testCalculateAttendance_safeBunksAndRecovery() {
+        val aboveTarget = (1L..8L).map {
+            AttendanceLogEntity(subjectId = 1, epochDay = it, status = AttendanceStatus.PRESENT)
+        }
+        val bunkSummary = AttendanceCalculator.calculateAttendance(aboveTarget, 75.0, SemesterType.ODD, applyMstBenefits = false)
+        assertEquals(2, bunkSummary.safeBunkClasses) // 8 / (8+2) = 80% >= 75%
+        assertEquals(0, bunkSummary.classesNeededToTarget)
+
+        val belowTarget = listOf(
+            AttendanceLogEntity(subjectId = 1, epochDay = 1, status = AttendanceStatus.PRESENT),
+            AttendanceLogEntity(subjectId = 1, epochDay = 2, status = AttendanceStatus.ABSENT),
+            AttendanceLogEntity(subjectId = 1, epochDay = 3, status = AttendanceStatus.ABSENT)
+        )
+        val recoverSummary = AttendanceCalculator.calculateAttendance(belowTarget, 75.0, SemesterType.ODD, applyMstBenefits = false)
+        assertEquals(0, recoverSummary.safeBunkClasses)
+        assertEquals(5, recoverSummary.classesNeededToTarget) // (1+5)/(3+5) = 6/8 = 75%
     }
 
     @Test
@@ -52,28 +105,35 @@ class AttendanceCalculatorTest {
             AttendanceLogEntity(id = 4L, subjectId = 1L, epochDay = 1003L, status = AttendanceStatus.ABSENT, isMstBenefit = true)
         )
 
-        // Without semester bonus: Log 1 (PRESENT), Log 4 (isMstBenefit) -> 2 attended; Log 1, 2, 4 -> 3 conducted. Log 3 (CANCELLED) is ignored.
         val noBonusSummary = AttendanceCalculator.calculateAttendance(
             logs = logs,
             targetPercentage = 75.0,
             semesterType = SemesterType.ODD,
             applyMstBenefits = false
         )
-
         assertEquals(2, noBonusSummary.attendedClasses)
         assertEquals(3, noBonusSummary.conductedClasses)
         assertEquals(66.6666, noBonusSummary.percentage, 0.01)
 
-        // With ODD semester bonus (+4): attended = 2 + 4 = 6; conducted = 3 + 4 = 7.
         val bonusSummary = AttendanceCalculator.calculateAttendance(
             logs = logs,
             targetPercentage = 75.0,
             semesterType = SemesterType.ODD,
             applyMstBenefits = true
         )
-
         assertEquals(6, bonusSummary.attendedClasses)
         assertEquals(7, bonusSummary.conductedClasses)
         assertEquals(85.714, bonusSummary.percentage, 0.01)
+    }
+
+    @Test
+    fun testCalculateAttendance_hundredPercentTargetDoesNotProduceNaNOrInfinity() {
+        val logs = listOf(
+            AttendanceLogEntity(subjectId = 1, epochDay = 1, status = AttendanceStatus.PRESENT),
+            AttendanceLogEntity(subjectId = 1, epochDay = 2, status = AttendanceStatus.ABSENT)
+        )
+        val summary = AttendanceCalculator.calculateAttendance(logs, 100.0, SemesterType.ODD, applyMstBenefits = false)
+        assertTrue(summary.percentage.isFinite())
+        assertTrue(summary.classesNeededToTarget >= 1)
     }
 }
