@@ -30,6 +30,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -41,6 +42,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.prabh.attendance_and_progress_tracker.data.local.AttendanceStatus
 import com.prabh.attendance_and_progress_tracker.ui.components.AddSubjectDialog
+import com.prabh.attendance_and_progress_tracker.ui.components.MorningCheckInDialog
 import com.prabh.attendance_and_progress_tracker.ui.components.SubjectCard
 import com.prabh.attendance_and_progress_tracker.ui.theme.AccentPrimary
 import com.prabh.attendance_and_progress_tracker.ui.theme.BackgroundDark
@@ -50,6 +52,7 @@ import com.prabh.attendance_and_progress_tracker.ui.theme.TextPrimaryDark
 import com.prabh.attendance_and_progress_tracker.ui.theme.TextSecondaryDark
 import com.prabh.attendance_and_progress_tracker.ui.theme.WarningAmber
 import com.prabh.attendance_and_progress_tracker.viewmodel.AttendanceViewModel
+import java.time.LocalDate
 import java.util.Locale
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -58,11 +61,21 @@ fun DashboardScreen(
     viewModel: AttendanceViewModel,
     onSubjectClick: (Long) -> Unit = {},
     onOpenScheduleAndMst: () -> Unit = {},
-    onOpenCalendar: () -> Unit = {}
+    onOpenCalendar: () -> Unit = {},
+    onShowMessage: (String) -> Unit = {}
 ) {
     val state by viewModel.uiState.collectAsState()
+    val showCheckInDialog by viewModel.showCheckInDialog.collectAsState()
+    val checkInTimeMins by viewModel.checkInTimeMinutes.collectAsState()
+    val checkInTimeoutMins by viewModel.checkInTimeoutMinutes.collectAsState()
+    val use12HourClock by viewModel.use12HourClock.collectAsState()
+
     var showAddDialog by remember { mutableStateOf(false) }
     var showSemesterDialog by remember { mutableStateOf(false) }
+
+    LaunchedEffect(state.timetableSlots, state.holidays) {
+        viewModel.evaluateMorningCheckIn(onAutoAbsentNotification = onShowMessage)
+    }
 
     val targetThreshold = remember(state.subjects) {
         if (state.subjects.isEmpty()) {
@@ -274,6 +287,28 @@ fun DashboardScreen(
                     isLab = isLab
                 )
             }
+        )
+    }
+
+    if (showCheckInDialog) {
+        val todayDayOfWeek = LocalDate.now().dayOfWeek.value
+        val todaySlots = state.timetableSlots.filter { it.dayOfWeek == todayDayOfWeek }
+        val todaySlotsSummary = todaySlots.map { slot ->
+            val subjectName = state.subjects.firstOrNull { it.subject.id == slot.subjectId }?.subject?.name ?: "Subject"
+            val timeRange = formatSlotTimeRange(slot.startMinutesOfDay, slot.durationMinutes, use12HourClock)
+            subjectName to timeRange
+        }
+
+        MorningCheckInDialog(
+            onAttendingToday = { viewModel.confirmAttendingToday() },
+            onMarkAllAbsent = {
+                viewModel.markAllAbsentToday(onNotification = onShowMessage)
+            },
+            onDismiss = { viewModel.dismissCheckInDialog() },
+            checkInTimeMinutes = checkInTimeMins,
+            timeoutMinutes = checkInTimeoutMins,
+            use12HourClock = use12HourClock,
+            todaySlotsSummary = todaySlotsSummary
         )
     }
 }

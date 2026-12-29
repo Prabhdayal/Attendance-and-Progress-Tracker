@@ -30,6 +30,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -343,6 +344,132 @@ fun ScheduleAndMstScreen(
                                 modifier = Modifier.weight(1f)
                             ) {
                                 Text("Save Lunch")
+                            }
+                        }
+                    }
+                }
+            }
+
+            // --- Morning Check-In Settings ---
+            item {
+                val checkInEnabled by viewModel.checkInEnabled.collectAsState()
+                val checkInTimeMins by viewModel.checkInTimeMinutes.collectAsState()
+                val checkInTimeoutMins by viewModel.checkInTimeoutMinutes.collectAsState()
+                val use12Hour by viewModel.use12HourClock.collectAsState()
+
+                var enabledState by remember(checkInEnabled) { mutableStateOf(checkInEnabled) }
+                var timeInput by remember(checkInTimeMins, use12Hour) {
+                    mutableStateOf(formatSingleTime12Hour(checkInTimeMins, use12Hour))
+                }
+                var timeoutInput by remember(checkInTimeoutMins) {
+                    mutableStateOf(checkInTimeoutMins.toString())
+                }
+                var checkInErrorText by remember { mutableStateOf<String?>(null) }
+
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(14.dp),
+                    colors = CardDefaults.cardColors(containerColor = SurfaceDark)
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Morning Check-In",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = TextPrimaryDark
+                                )
+                                Text(
+                                    text = "Auto-mark absent if unanswered within timeout",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = TextSecondaryDark
+                                )
+                            }
+                            Switch(
+                                checked = enabledState,
+                                onCheckedChange = {
+                                    enabledState = it
+                                    viewModel.setCheckInEnabled(it)
+                                    onShowMessage(if (it) "Morning check-in enabled." else "Morning check-in disabled.")
+                                }
+                            )
+                        }
+
+                        if (enabledState) {
+                            Text(
+                                text = "Current: ${formatSingleTime12Hour(checkInTimeMins, use12Hour)} • ${checkInTimeoutMins}-min timeout",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = TextSecondaryDark
+                            )
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                OutlinedTextField(
+                                    value = timeInput,
+                                    onValueChange = { timeInput = it },
+                                    label = { Text(if (use12Hour) "Time (e.g. 07:30 AM)" else "Time (e.g. 07:30)") },
+                                    singleLine = true,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                OutlinedTextField(
+                                    value = timeoutInput,
+                                    onValueChange = { timeoutInput = it },
+                                    label = { Text("Timeout (mins)") },
+                                    singleLine = true,
+                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+
+                            if (checkInErrorText != null) {
+                                Text(
+                                    text = checkInErrorText!!,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.error
+                                )
+                            }
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                OutlinedButton(
+                                    onClick = {
+                                        viewModel.resetCheckInDefaults()
+                                        checkInErrorText = null
+                                        onShowMessage("Reset check-in settings to 07:30 AM, 20-min timeout.")
+                                    },
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Text("Reset Default")
+                                }
+                                Button(
+                                    onClick = {
+                                        val timeMins = parseTimeStringToMinutes(timeInput, use12Hour)
+                                        val timeout = timeoutInput.toIntOrNull()
+                                        if (timeMins != null && timeout != null && timeout in 1..180) {
+                                            viewModel.setCheckInTimeMinutes(timeMins)
+                                            viewModel.setCheckInTimeoutMinutes(timeout)
+                                            checkInErrorText = null
+                                            onShowMessage("Updated check-in settings.")
+                                        } else {
+                                            checkInErrorText = "Invalid time format or timeout must be 1–180 minutes."
+                                        }
+                                    },
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Text("Save Check-In")
+                                }
                             }
                         }
                     }

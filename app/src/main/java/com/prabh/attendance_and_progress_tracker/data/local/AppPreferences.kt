@@ -58,12 +58,28 @@ class AppPreferences(context: Context) {
             .apply()
     }
 
+    fun getCheckInTimeMinutes(): Int = prefs.getInt(KEY_CHECK_IN_TIME_MINUTES, 450) // 7:30 AM
+    fun setCheckInTimeMinutes(minutes: Int) = prefs.edit().putInt(KEY_CHECK_IN_TIME_MINUTES, minutes.coerceIn(0, 1439)).apply()
+
+    fun getCheckInTimeoutMinutes(): Int = prefs.getInt(KEY_CHECK_IN_TIMEOUT_MINUTES, 20)
+    fun setCheckInTimeoutMinutes(minutes: Int) = prefs.edit().putInt(KEY_CHECK_IN_TIMEOUT_MINUTES, minutes.coerceIn(1, 180)).apply()
+
+    fun isCheckInEnabled(): Boolean = prefs.getBoolean(KEY_CHECK_IN_ENABLED, true)
+    fun setCheckInEnabled(enabled: Boolean) = prefs.edit().putBoolean(KEY_CHECK_IN_ENABLED, enabled).apply()
+
+    fun getLastCheckInDismissedEpochDay(): Long = prefs.getLong(KEY_CHECK_IN_DISMISSED_EPOCH_DAY, -1L)
+    fun setLastCheckInDismissedEpochDay(epochDay: Long) = prefs.edit().putLong(KEY_CHECK_IN_DISMISSED_EPOCH_DAY, epochDay).apply()
+
     companion object {
         private const val PREFS_NAME = "attendance_tracker_prefs"
         private const val KEY_SEMESTER_NUMBER = "semester_number"
         private const val KEY_USE_12_HOUR = "use_12_hour_clock"
         private const val KEY_LUNCH_START_MINUTES = "lunch_start_minutes"
         private const val KEY_LUNCH_END_MINUTES = "lunch_end_minutes"
+        private const val KEY_CHECK_IN_TIME_MINUTES = "check_in_time_minutes"
+        private const val KEY_CHECK_IN_TIMEOUT_MINUTES = "check_in_timeout_minutes"
+        private const val KEY_CHECK_IN_ENABLED = "check_in_enabled"
+        private const val KEY_CHECK_IN_DISMISSED_EPOCH_DAY = "check_in_dismissed_epoch_day"
         private const val DEFAULT_SEMESTER_NUMBER = 5 // Odd -> +4 by default
         private const val DEFAULT_LUNCH_START_MINUTES = 815 // 01:35 PM
         private const val DEFAULT_LUNCH_END_MINUTES = 870   // 02:30 PM

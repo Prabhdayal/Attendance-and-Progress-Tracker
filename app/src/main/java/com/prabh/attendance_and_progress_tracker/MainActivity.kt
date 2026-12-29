@@ -145,7 +145,8 @@ class MainActivity : ComponentActivity() {
                                 viewModel = viewModel,
                                 onSubjectClick = { id -> navController.navigate("subject/$id") },
                                 onOpenScheduleAndMst = { navController.navigate("schedule_mst") },
-                                onOpenCalendar = { navController.navigate("calendar") }
+                                onOpenCalendar = { navController.navigate("calendar") },
+                                onShowMessage = { snackbarMessage = it }
                             )
                         }
                         composable("subject/{id}") { backStackEntry ->

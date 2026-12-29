@@ -13,6 +13,65 @@ import java.time.YearMonth
 import java.time.ZoneId
 import java.time.ZoneOffset
 
+fun isCalendarHolidayEvent(
+    title: String,
+    calendarDisplayName: String,
+    description: String = "",
+    isAllDay: Boolean = true
+): Boolean {
+    val cleanTitle = title.lowercase().trim()
+    val cleanCalName = calendarDisplayName.lowercase().trim()
+    val cleanDesc = description.lowercase().trim()
+
+    // 1. Personal exclusion keywords (birthdays, personal reminders, meetings, appointments, tasks)
+    val exclusionKeywords = listOf(
+        "birthday", "b'day", "bday", "anniversary", "reminder", "appointment",
+        "doctor", "dentist", "meeting", "task", "todo", "buy ", "pick up",
+        "call ", "pay ", "bill ", "gym", "workout"
+    )
+
+    val matchesExclusion = exclusionKeywords.any { kw ->
+        cleanTitle.contains(kw) || cleanDesc.contains(kw)
+    }
+
+    // Skip personal reminders unless the title or calendar name explicitly mentions holiday/festival
+    if (matchesExclusion && !cleanTitle.contains("holiday") && !cleanCalName.contains("holiday") &&
+        !cleanTitle.contains("festival") && !cleanCalName.contains("festival")
+    ) {
+        return false
+    }
+
+    // 2. Check if event originates from a dedicated Holiday/Festival calendar
+    val holidayCalendarKeywords = listOf(
+        "holiday", "holidays", "festival", "festivals", "public", "national", "observance"
+    )
+    if (holidayCalendarKeywords.any { cleanCalName.contains(it) }) {
+        return true
+    }
+
+    // 3. Known holiday keywords in title or description
+    val holidayKeywords = listOf(
+        "holiday", "holidays", "vacation", "break", "closed", "no class", "no classes",
+        "festival", "diwali", "deepavali", "eid", "christmas", "gandhi", "republic day",
+        "independence day", "dussehra", "dasara", "durga puja", "holi", "good friday",
+        "new year", "thanksgiving", "labor day", "memorial day", "juneteenth", "jayanti",
+        "jayanthi", "ambedkar", "mahavir", "janmashtami", "ram navami", "ganesh", "pongal",
+        "onam", "sankranti", "pagan", "observance", "bank holiday", "public holiday", "national day"
+    )
+
+    if (holidayKeywords.any { cleanTitle.contains(it) || cleanDesc.contains(it) }) {
+        return true
+    }
+
+    // 4. For generic all-day events: accept if title contains holiday indicators
+    if (isAllDay) {
+        val genericHolidayIndicators = listOf("holiday", "fest", "off", "vacation", "break", "closed")
+        return genericHolidayIndicators.any { cleanTitle.contains(it) }
+    }
+
+    return false
+}
+
 suspend fun loadDeviceCalendarHolidayEpochDays(
     context: Context,
     month: YearMonth
@@ -36,9 +95,12 @@ suspend fun loadDeviceCalendarHolidayEpochDays(
 
     val projection = arrayOf(
         CalendarContract.Instances.BEGIN,
+        CalendarContract.Instances.END,
         CalendarContract.Instances.ALL_DAY,
         CalendarContract.Instances.TITLE,
-        CalendarContract.Instances.STATUS
+        CalendarContract.Instances.STATUS,
+        CalendarContract.Instances.CALENDAR_DISPLAY_NAME,
+        CalendarContract.Instances.DESCRIPTION
     )
     val selection = "${CalendarContract.Instances.STATUS} != ?"
     val selectionArgs = arrayOf(CalendarContract.Instances.STATUS_CANCELED.toString())
@@ -53,24 +115,46 @@ suspend fun loadDeviceCalendarHolidayEpochDays(
             null
         )?.use { cursor ->
             val beginIdx = cursor.getColumnIndex(CalendarContract.Instances.BEGIN)
+            val endIdx = cursor.getColumnIndex(CalendarContract.Instances.END)
             val allDayIdx = cursor.getColumnIndex(CalendarContract.Instances.ALL_DAY)
             val titleIdx = cursor.getColumnIndex(CalendarContract.Instances.TITLE)
+            val calNameIdx = cursor.getColumnIndex(CalendarContract.Instances.CALENDAR_DISPLAY_NAME)
+            val descIdx = cursor.getColumnIndex(CalendarContract.Instances.DESCRIPTION)
 
             while (cursor.moveToNext()) {
                 if (beginIdx == -1) continue
                 val isAllDay = allDayIdx != -1 && cursor.getInt(allDayIdx) == 1
                 val title = if (titleIdx != -1) cursor.getString(titleIdx).orEmpty() else ""
+                val calName = if (calNameIdx != -1) cursor.getString(calNameIdx).orEmpty() else ""
+                val desc = if (descIdx != -1) cursor.getString(descIdx).orEmpty() else ""
 
-                // Keep all-day events, or timed events explicitly labeled as holidays
-                if (!isAllDay && !title.contains("holiday", ignoreCase = true)) continue
+                if (!isCalendarHolidayEvent(title, calName, desc, isAllDay)) continue
 
                 val beginMillis = cursor.getLong(beginIdx)
-                val epochDay = if (isAllDay) {
-                    Instant.ofEpochMilli(beginMillis).atZone(ZoneOffset.UTC).toLocalDate().toEpochDay()
+                val eventEndMillis = if (endIdx != -1) cursor.getLong(endIdx) else beginMillis
+
+                val (startEpochDay, endEpochDay) = if (isAllDay) {
+                    val startDay = Instant.ofEpochMilli(beginMillis).atZone(ZoneOffset.UTC).toLocalDate().toEpochDay()
+                    val endDay = if (eventEndMillis > beginMillis) {
+                        val rawEndDay = Instant.ofEpochMilli(eventEndMillis).atZone(ZoneOffset.UTC).toLocalDate().toEpochDay()
+                        (rawEndDay - 1).coerceAtLeast(startDay)
+                    } else {
+                        startDay
+                    }
+                    startDay to endDay
                 } else {
-                    Instant.ofEpochMilli(beginMillis).atZone(zone).toLocalDate().toEpochDay()
+                    val startDay = Instant.ofEpochMilli(beginMillis).atZone(zone).toLocalDate().toEpochDay()
+                    val endDay = if (eventEndMillis > beginMillis) {
+                        Instant.ofEpochMilli(eventEndMillis).atZone(zone).toLocalDate().toEpochDay()
+                    } else {
+                        startDay
+                    }
+                    startDay to endDay
                 }
-                result.add(epochDay)
+
+                for (epochDay in startEpochDay..endEpochDay) {
+                    result.add(epochDay)
+                }
             }
         }
     }
