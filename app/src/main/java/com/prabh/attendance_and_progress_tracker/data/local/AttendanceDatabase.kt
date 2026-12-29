@@ -117,6 +117,8 @@ abstract class AttendanceDatabase : RoomDatabase() {
                     )
                     """.trimIndent()
                 )
+                db.execSQL("DROP INDEX IF EXISTS index_attendance_logs_subjectId")
+                db.execSQL("DROP INDEX IF EXISTS index_attendance_logs_epochDay")
                 db.execSQL(
                     """
                     CREATE UNIQUE INDEX IF NOT EXISTS index_attendance_logs_subjectId_epochDay
