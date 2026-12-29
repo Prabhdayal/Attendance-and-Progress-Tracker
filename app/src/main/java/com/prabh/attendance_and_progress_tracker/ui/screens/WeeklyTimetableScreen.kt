@@ -1,7 +1,9 @@
 package com.prabh.attendance_and_progress_tracker.ui.screens
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -29,7 +31,9 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -50,16 +54,31 @@ fun WeeklyTimetableScreen(
 ) {
     val state by viewModel.uiState.collectAsState()
     val use12Hour by viewModel.use12HourClock.collectAsState()
+    val lunchWindowLabel by viewModel.lunchWindowLabel.collectAsState()
     val horizontalScroll = rememberScrollState()
 
-    val subjectLookup = state.subjects.associate { it.subject.id to it.subject }
-    val days = listOf(
-        1 to "Mon",
-        2 to "Tue",
-        3 to "Wed",
-        4 to "Thu",
-        5 to "Fri"
-    )
+    val subjectLookup = remember(state.subjects) {
+        state.subjects.associate { it.subject.id to it.subject }
+    }
+    val slotLookup = remember(state.timetableSlots) {
+        buildMap<Pair<Int, Int>, TimetableEntity> {
+            state.timetableSlots.forEach { slot ->
+                put(slot.dayOfWeek to slot.lectureNumber, slot)
+                if (slot.durationMinutes == 110) {
+                    put(slot.dayOfWeek to (slot.lectureNumber + 1), slot)
+                }
+            }
+        }
+    }
+    val days = remember {
+        listOf(
+            1 to "Mon",
+            2 to "Tue",
+            3 to "Wed",
+            4 to "Thu",
+            5 to "Fri"
+        )
+    }
 
     Scaffold(
         containerColor = BackgroundDark,
@@ -123,7 +142,6 @@ fun WeeklyTimetableScreen(
             items(8) { index ->
                 val lectureNum = index + 1
                 if (lectureNum == 6) {
-                    val lunchWindowLabel by viewModel.lunchWindowLabel.collectAsState()
                     Card(
                         modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(8.dp),
@@ -149,12 +167,7 @@ fun WeeklyTimetableScreen(
                     )
 
                     days.forEach { (dayNum, _) ->
-                        val slot: TimetableEntity? = state.timetableSlots.firstOrNull { candidate ->
-                            candidate.dayOfWeek == dayNum && (
-                                    candidate.lectureNumber == lectureNum ||
-                                            (candidate.durationMinutes == 110 && candidate.lectureNumber + 1 == lectureNum)
-                                    )
-                        }
+                        val slot = slotLookup[dayNum to lectureNum]
                         val subject = slot?.let { subjectLookup[it.subjectId] }
 
                         Card(
@@ -168,34 +181,44 @@ fun WeeklyTimetableScreen(
                                 containerColor = if (slot != null) SurfaceDark else SurfaceElevatedDark.copy(alpha = 0.45f)
                             )
                         ) {
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .padding(8.dp),
-                                verticalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                if (slot != null && subject != null) {
-                                    Text(
-                                        text = subject.name,
-                                        color = TextPrimaryDark,
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        fontWeight = FontWeight.SemiBold,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
+                            Row(modifier = Modifier.fillMaxSize()) {
+                                if (subject != null) {
+                                    Box(
+                                        modifier = Modifier
+                                            .width(4.dp)
+                                            .height(68.dp)
+                                            .background(Color(subject.colorHex))
                                     )
-                                    Text(
-                                        text = slot.roomLocation.ifBlank { subject.roomLocation }.ifBlank { "—" },
-                                        color = TextSecondaryDark,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                } else {
-                                    Text(
-                                        text = "Free",
-                                        color = TextSecondaryDark,
-                                        style = MaterialTheme.typography.labelSmall
-                                    )
+                                }
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .padding(8.dp),
+                                    verticalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    if (slot != null && subject != null) {
+                                        Text(
+                                            text = subject.name,
+                                            color = TextPrimaryDark,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            fontWeight = FontWeight.SemiBold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            text = slot.roomLocation.ifBlank { subject.roomLocation }.ifBlank { "—" },
+                                            color = TextSecondaryDark,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    } else {
+                                        Text(
+                                            text = "Free",
+                                            color = TextSecondaryDark,
+                                            style = MaterialTheme.typography.labelSmall
+                                        )
+                                    }
                                 }
                             }
                         }

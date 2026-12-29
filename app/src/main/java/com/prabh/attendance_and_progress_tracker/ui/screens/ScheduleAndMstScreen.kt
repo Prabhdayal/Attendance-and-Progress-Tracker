@@ -2,12 +2,14 @@ package com.prabh.attendance_and_progress_tracker.ui.screens
 
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
@@ -18,6 +20,7 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.AccessTime
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -30,11 +33,14 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.TimePicker
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -45,25 +51,35 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.prabh.attendance_and_progress_tracker.data.local.MstExamEntity
+import com.prabh.attendance_and_progress_tracker.ui.theme.BorderSubtleDark
 import com.prabh.attendance_and_progress_tracker.ui.theme.BackgroundDark
+import com.prabh.attendance_and_progress_tracker.ui.theme.DangerRed
 import com.prabh.attendance_and_progress_tracker.ui.theme.SafeGreen
 import com.prabh.attendance_and_progress_tracker.ui.theme.SurfaceDark
+import com.prabh.attendance_and_progress_tracker.ui.theme.SurfaceElevatedDark
 import com.prabh.attendance_and_progress_tracker.ui.theme.TextPrimaryDark
 import com.prabh.attendance_and_progress_tracker.ui.theme.TextSecondaryDark
+import com.prabh.attendance_and_progress_tracker.ui.theme.WarningAmber
 import com.prabh.attendance_and_progress_tracker.viewmodel.AttendanceViewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.time.LocalDate
+
+private enum class ActiveTimePickerTarget {
+    LUNCH_START,
+    LUNCH_END,
+    CHECK_IN_TIME
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -77,11 +93,30 @@ fun ScheduleAndMstScreen(
     val scope = rememberCoroutineScope()
     val keyboardController = LocalSoftwareKeyboardController.current
     val state by viewModel.uiState.collectAsState()
+    val lunchWindow by viewModel.lunchWindow.collectAsState()
     val lunchWindowLabel by viewModel.lunchWindowLabel.collectAsState()
+    val use12Hour by viewModel.use12HourClock.collectAsState()
+    val checkInEnabled by viewModel.checkInEnabled.collectAsState()
+    val checkInTimeMins by viewModel.checkInTimeMinutes.collectAsState()
+    val checkInTimeoutMins by viewModel.checkInTimeoutMinutes.collectAsState()
+
+    val defaultMstTimeSlot = remember(lunchWindow, use12Hour) {
+        formatLunchWindow(lunchWindow.first, lunchWindow.second, use12Hour)
+    }
 
     var statusText by remember { mutableStateOf("") }
+    var isStatusError by remember { mutableStateOf(false) }
     var pendingRestoreJson by remember { mutableStateOf<String?>(null) }
     var isTransferring by remember { mutableStateOf(false) }
+    var activePickerTarget by remember { mutableStateOf<ActiveTimePickerTarget?>(null) }
+
+    var pendingLunchStart by remember(lunchWindow) { mutableIntStateOf(lunchWindow.first) }
+    var pendingLunchEnd by remember(lunchWindow) { mutableIntStateOf(lunchWindow.second) }
+    var lunchErrorText by remember { mutableStateOf<String?>(null) }
+
+    var pendingCheckInTime by remember(checkInTimeMins) { mutableIntStateOf(checkInTimeMins) }
+    var timeoutInput by remember(checkInTimeoutMins) { mutableStateOf(checkInTimeoutMins.toString()) }
+    var checkInErrorText by remember { mutableStateOf<String?>(null) }
 
     var selectedSubjectId by remember {
         mutableLongStateOf(state.subjects.firstOrNull()?.subject?.id ?: 0L)
@@ -105,8 +140,8 @@ fun ScheduleAndMstScreen(
         val todayEpoch = LocalDate.now().toEpochDay()
         state.mstExams.any { exam ->
             exam.subjectId == selectedSubjectId &&
-                    exam.mstNumber == 1 &&
-                    exam.examEpochDay <= todayEpoch
+                exam.mstNumber == 1 &&
+                exam.examEpochDay <= todayEpoch
         }
     }
     val canSelectMst2 = hasMst1Happened || isEditingMst2
@@ -119,7 +154,9 @@ fun ScheduleAndMstScreen(
     }
 
     var examDateInput by remember { mutableStateOf(LocalDate.now().plusDays(1).toString()) }
-    var timeSlotInput by remember { mutableStateOf("01:45 PM - 02:30 PM") }
+    var timeSlotInput by remember(defaultMstTimeSlot) {
+        mutableStateOf(editingExam?.timeSlotLabel ?: defaultMstTimeSlot)
+    }
 
     val saveOrUpdateMstExamAction = {
         keyboardController?.hide()
@@ -136,7 +173,8 @@ fun ScheduleAndMstScreen(
                         timeSlotLabel = timeSlotInput.trim()
                     )
                 )
-                statusText = "MST $chosenMst updated for $parsedDate"
+                statusText = "MST $chosenMst updated for $parsedDate."
+                isStatusError = false
                 onShowMessage("Updated MST exam.")
                 editingExam = null
             } else {
@@ -146,15 +184,18 @@ fun ScheduleAndMstScreen(
                     examEpochDay = parsedDate.toEpochDay(),
                     timeSlotLabel = timeSlotInput
                 )
-                statusText = "MST $chosenMst scheduled for $parsedDate"
+                statusText = "MST $chosenMst scheduled for $parsedDate."
+                isStatusError = false
                 onShowMessage("Scheduled MST exam.")
             }
             examDateInput = LocalDate.now().plusDays(1).toString()
-            timeSlotInput = "01:45 PM - 02:30 PM"
+            timeSlotInput = defaultMstTimeSlot
             mstNumber = 1
         } else {
-            statusText = "Check date format (YYYY-MM-DD) and subject selection."
-            onShowMessage("Check date format (YYYY-MM-DD) and subject selection.")
+            val msg = "Check date format (YYYY-MM-DD) and subject selection."
+            statusText = msg
+            isStatusError = true
+            onShowMessage(msg)
         }
     }
 
@@ -179,11 +220,13 @@ fun ScheduleAndMstScreen(
             exportResult
                 .onSuccess {
                     statusText = "Backup exported successfully."
+                    isStatusError = false
                     onShowMessage("Exported JSON backup.")
                 }
                 .onFailure { err ->
                     val message = "Export failed: ${err.localizedMessage ?: "Unknown error"}"
                     statusText = message
+                    isStatusError = true
                     onShowMessage(message)
                 }
         }
@@ -211,14 +254,27 @@ fun ScheduleAndMstScreen(
                         pendingRestoreJson = content
                     } else {
                         statusText = "Selected backup file is empty."
+                        isStatusError = true
                         onShowMessage("Import failed: selected backup file is empty.")
                     }
                 }
                 .onFailure { err ->
                     val message = "Import failed: ${err.localizedMessage ?: "Unable to read file"}"
                     statusText = message
+                    isStatusError = true
                     onShowMessage(message)
                 }
+        }
+    }
+
+    val subjectsById = remember(state.subjects) {
+        state.subjects.associateBy { it.subject.id }
+    }
+    val overlappingSlotsCount = remember(state.timetableSlots, pendingLunchStart, pendingLunchEnd) {
+        if (pendingLunchEnd > pendingLunchStart) {
+            viewModel.countSlotsOverlappingLunch(pendingLunchStart, pendingLunchEnd)
+        } else {
+            0
         }
     }
 
@@ -228,7 +284,7 @@ fun ScheduleAndMstScreen(
             TopAppBar(
                 title = {
                     Text(
-                        text = "MST Schedule & Backup",
+                        text = "Schedule, Settings & Backup",
                         color = TextPrimaryDark,
                         fontWeight = FontWeight.Bold
                     )
@@ -251,24 +307,14 @@ fun ScheduleAndMstScreen(
                 .fillMaxSize()
                 .padding(innerPadding)
                 .imePadding(),
-            contentPadding = PaddingValues(16.dp),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 28.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             // --- Lunch Break Editor ---
             item {
-                val lunchWindow by viewModel.lunchWindow.collectAsState()
-                val use12Hour by viewModel.use12HourClock.collectAsState()
-                var lunchStartInput by remember(lunchWindow, use12Hour) {
-                    mutableStateOf(formatSingleTime12Hour(lunchWindow.first, use12Hour))
-                }
-                var lunchEndInput by remember(lunchWindow, use12Hour) {
-                    mutableStateOf(formatSingleTime12Hour(lunchWindow.second, use12Hour))
-                }
-                var lunchErrorText by remember { mutableStateOf<String?>(null) }
-
                 Card(
                     modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(14.dp),
+                    shape = RoundedCornerShape(16.dp),
                     colors = CardDefaults.cardColors(containerColor = SurfaceDark)
                 ) {
                     Column(
@@ -282,7 +328,7 @@ fun ScheduleAndMstScreen(
                             color = TextPrimaryDark
                         )
                         Text(
-                            text = "Current: $lunchWindowLabel",
+                            text = "Active: $lunchWindowLabel",
                             style = MaterialTheme.typography.bodySmall,
                             color = TextSecondaryDark
                         )
@@ -291,19 +337,25 @@ fun ScheduleAndMstScreen(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            OutlinedTextField(
-                                value = lunchStartInput,
-                                onValueChange = { lunchStartInput = it },
-                                label = { Text("Start (e.g. 01:35 PM)") },
-                                singleLine = true,
+                            TimeSelectorField(
+                                label = "Start",
+                                value = formatSingleTime12Hour(pendingLunchStart, use12Hour),
+                                onClick = { activePickerTarget = ActiveTimePickerTarget.LUNCH_START },
                                 modifier = Modifier.weight(1f)
                             )
-                            OutlinedTextField(
-                                value = lunchEndInput,
-                                onValueChange = { lunchEndInput = it },
-                                label = { Text("End (e.g. 02:30 PM)") },
-                                singleLine = true,
+                            TimeSelectorField(
+                                label = "End",
+                                value = formatSingleTime12Hour(pendingLunchEnd, use12Hour),
+                                onClick = { activePickerTarget = ActiveTimePickerTarget.LUNCH_END },
                                 modifier = Modifier.weight(1f)
+                            )
+                        }
+
+                        if (overlappingSlotsCount > 0) {
+                            Text(
+                                text = "Warning: $overlappingSlotsCount existing lecture slot(s) overlap this lunch window.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = WarningAmber
                             )
                         }
 
@@ -311,7 +363,7 @@ fun ScheduleAndMstScreen(
                             Text(
                                 text = lunchErrorText!!,
                                 style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.error
+                                color = DangerRed
                             )
                         }
 
@@ -321,27 +373,42 @@ fun ScheduleAndMstScreen(
                         ) {
                             OutlinedButton(
                                 onClick = {
-                                    viewModel.setLunchWindow(815, 870)
+                                    viewModel.setLunchWindow(
+                                        DEFAULT_LUNCH_START_MINUTES,
+                                        DEFAULT_LUNCH_END_MINUTES
+                                    )
                                     lunchErrorText = null
-                                    onShowMessage("Reset lunch window to 01:35 PM – 02:30 PM")
+                                    val defaultLabel = formatLunchWindow(
+                                        DEFAULT_LUNCH_START_MINUTES,
+                                        DEFAULT_LUNCH_END_MINUTES,
+                                        use12Hour
+                                    )
+                                    onShowMessage("Reset lunch window to $defaultLabel")
                                 },
-                                modifier = Modifier.weight(1f)
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 48.dp)
                             ) {
-                                Text("Reset Default")
+                                Text("Reset")
                             }
                             Button(
                                 onClick = {
-                                    val startMins = parseTimeStringToMinutes(lunchStartInput, use12Hour)
-                                    val endMins = parseTimeStringToMinutes(lunchEndInput, use12Hour)
-                                    if (startMins != null && endMins != null && endMins > startMins) {
-                                        viewModel.setLunchWindow(startMins, endMins)
+                                    if (pendingLunchEnd > pendingLunchStart) {
+                                        viewModel.setLunchWindow(pendingLunchStart, pendingLunchEnd)
                                         lunchErrorText = null
-                                        onShowMessage("Updated lunch window.")
+                                        val msg = if (overlappingSlotsCount > 0) {
+                                            "Saved lunch window ($overlappingSlotsCount overlapping slot(s))."
+                                        } else {
+                                            "Updated lunch window."
+                                        }
+                                        onShowMessage(msg)
                                     } else {
-                                        lunchErrorText = "Invalid time format or end time must be after start time."
+                                        lunchErrorText = "End time must be after start time."
                                     }
                                 },
-                                modifier = Modifier.weight(1f)
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 48.dp)
                             ) {
                                 Text("Save Lunch")
                             }
@@ -352,23 +419,9 @@ fun ScheduleAndMstScreen(
 
             // --- Morning Check-In Settings ---
             item {
-                val checkInEnabled by viewModel.checkInEnabled.collectAsState()
-                val checkInTimeMins by viewModel.checkInTimeMinutes.collectAsState()
-                val checkInTimeoutMins by viewModel.checkInTimeoutMinutes.collectAsState()
-                val use12Hour by viewModel.use12HourClock.collectAsState()
-
-                var enabledState by remember(checkInEnabled) { mutableStateOf(checkInEnabled) }
-                var timeInput by remember(checkInTimeMins, use12Hour) {
-                    mutableStateOf(formatSingleTime12Hour(checkInTimeMins, use12Hour))
-                }
-                var timeoutInput by remember(checkInTimeoutMins) {
-                    mutableStateOf(checkInTimeoutMins.toString())
-                }
-                var checkInErrorText by remember { mutableStateOf<String?>(null) }
-
                 Card(
                     modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(14.dp),
+                    shape = RoundedCornerShape(16.dp),
                     colors = CardDefaults.cardColors(containerColor = SurfaceDark)
                 ) {
                     Column(
@@ -388,45 +441,49 @@ fun ScheduleAndMstScreen(
                                     color = TextPrimaryDark
                                 )
                                 Text(
-                                    text = "Auto-mark absent if unanswered within timeout",
+                                    text = "Prompts on weekdays with classes (skips holidays & MST days)",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = TextSecondaryDark
                                 )
                             }
                             Switch(
-                                checked = enabledState,
-                                onCheckedChange = {
-                                    enabledState = it
-                                    viewModel.setCheckInEnabled(it)
-                                    onShowMessage(if (it) "Morning check-in enabled." else "Morning check-in disabled.")
+                                checked = checkInEnabled,
+                                onCheckedChange = { enabled ->
+                                    viewModel.setCheckInEnabled(enabled)
+                                    onShowMessage(
+                                        if (enabled) "Morning check-in enabled." else "Morning check-in disabled."
+                                    )
                                 }
                             )
                         }
 
-                        if (enabledState) {
+                        if (checkInEnabled) {
                             Text(
-                                text = "Current: ${formatSingleTime12Hour(checkInTimeMins, use12Hour)} • ${checkInTimeoutMins}-min timeout",
+                                text = "Current: ${formatSingleTime12Hour(checkInTimeMins, use12Hour)} • ${checkInTimeoutMins}-min window",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = TextSecondaryDark
                             )
 
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
-                                OutlinedTextField(
-                                    value = timeInput,
-                                    onValueChange = { timeInput = it },
-                                    label = { Text(if (use12Hour) "Time (e.g. 07:30 AM)" else "Time (e.g. 07:30)") },
-                                    singleLine = true,
+                                TimeSelectorField(
+                                    label = "Check-In Time",
+                                    value = formatSingleTime12Hour(pendingCheckInTime, use12Hour),
+                                    onClick = { activePickerTarget = ActiveTimePickerTarget.CHECK_IN_TIME },
                                     modifier = Modifier.weight(1f)
                                 )
                                 OutlinedTextField(
                                     value = timeoutInput,
-                                    onValueChange = { timeoutInput = it },
-                                    label = { Text("Timeout (mins)") },
+                                    onValueChange = { raw -> timeoutInput = raw.filter(Char::isDigit).take(3) },
+                                    label = { Text("Window (min)") },
                                     singleLine = true,
-                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                    keyboardOptions = KeyboardOptions(
+                                        keyboardType = KeyboardType.Number,
+                                        imeAction = ImeAction.Done
+                                    ),
                                     modifier = Modifier.weight(1f)
                                 )
                             }
@@ -435,7 +492,7 @@ fun ScheduleAndMstScreen(
                                 Text(
                                     text = checkInErrorText!!,
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.error
+                                    color = DangerRed
                                 )
                             }
 
@@ -447,26 +504,29 @@ fun ScheduleAndMstScreen(
                                     onClick = {
                                         viewModel.resetCheckInDefaults()
                                         checkInErrorText = null
-                                        onShowMessage("Reset check-in settings to 07:30 AM, 20-min timeout.")
+                                        onShowMessage("Reset check-in settings to defaults.")
                                     },
-                                    modifier = Modifier.weight(1f)
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .heightIn(min = 48.dp)
                                 ) {
-                                    Text("Reset Default")
+                                    Text("Reset")
                                 }
                                 Button(
                                     onClick = {
-                                        val timeMins = parseTimeStringToMinutes(timeInput, use12Hour)
                                         val timeout = timeoutInput.toIntOrNull()
-                                        if (timeMins != null && timeout != null && timeout in 1..180) {
-                                            viewModel.setCheckInTimeMinutes(timeMins)
+                                        if (timeout != null && timeout in 1..180) {
+                                            viewModel.setCheckInTimeMinutes(pendingCheckInTime)
                                             viewModel.setCheckInTimeoutMinutes(timeout)
                                             checkInErrorText = null
                                             onShowMessage("Updated check-in settings.")
                                         } else {
-                                            checkInErrorText = "Invalid time format or timeout must be 1–180 minutes."
+                                            checkInErrorText = "Timeout must be 1–180 minutes."
                                         }
                                     },
-                                    modifier = Modifier.weight(1f)
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .heightIn(min = 48.dp)
                                 ) {
                                     Text("Save Check-In")
                                 }
@@ -480,7 +540,7 @@ fun ScheduleAndMstScreen(
             item {
                 Card(
                     modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(14.dp),
+                    shape = RoundedCornerShape(16.dp),
                     colors = CardDefaults.cardColors(containerColor = SurfaceDark)
                 ) {
                     Column(
@@ -503,7 +563,7 @@ fun ScheduleAndMstScreen(
                             Text(
                                 text = "No subjects available. Add a subject first to schedule MST exams.",
                                 style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.error
+                                color = DangerRed
                             )
                         } else {
                             LazyRow(
@@ -573,20 +633,24 @@ fun ScheduleAndMstScreen(
                                     onClick = {
                                         editingExam = null
                                         examDateInput = LocalDate.now().plusDays(1).toString()
-                                        timeSlotInput = "01:45 PM - 02:30 PM"
+                                        timeSlotInput = defaultMstTimeSlot
                                         mstNumber = 1
                                     },
-                                    modifier = Modifier.weight(1f)
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .heightIn(min = 48.dp)
                                 ) {
                                     Text("Cancel Edit")
                                 }
                             }
                             Button(
                                 onClick = saveOrUpdateMstExamAction,
-                                modifier = Modifier.weight(1f),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 48.dp),
                                 enabled = state.subjects.isNotEmpty()
                             ) {
-                                Text(if (editingExam != null) "Update MST Exam" else "Save MST Exam")
+                                Text(if (editingExam != null) "Update MST" else "Save MST Exam")
                             }
                         }
                     }
@@ -598,7 +662,9 @@ fun ScheduleAndMstScreen(
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedButton(
                         onClick = onOpenWeeklyGrid,
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
                     ) {
                         Text("Open Weekly Grid (Mon–Fri)")
                     }
@@ -607,7 +673,9 @@ fun ScheduleAndMstScreen(
                             exportLauncher.launch("attendance_backup_${LocalDate.now()}.json")
                         },
                         enabled = !isTransferring,
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
                     ) {
                         Text(if (isTransferring) "Working..." else "Export JSON Backup to Phone Storage")
                     }
@@ -618,7 +686,9 @@ fun ScheduleAndMstScreen(
                             )
                         },
                         enabled = !isTransferring,
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
                     ) {
                         Text("Import & Restore JSON Backup")
                     }
@@ -627,7 +697,7 @@ fun ScheduleAndMstScreen(
                         Text(
                             text = statusText,
                             style = MaterialTheme.typography.bodySmall,
-                            color = SafeGreen,
+                            color = if (isStatusError) DangerRed else SafeGreen,
                             modifier = Modifier.padding(top = 4.dp)
                         )
                     }
@@ -636,11 +706,11 @@ fun ScheduleAndMstScreen(
 
             // --- Scheduled MST List ---
             items(state.mstExams, key = { it.id }) { exam ->
-                val subjectName = state.subjects.firstOrNull { it.subject.id == exam.subjectId }?.subject?.name
+                val subjectName = subjectsById[exam.subjectId]?.subject?.name
                     ?: "Subject #${exam.subjectId}"
                 Card(
                     modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(10.dp),
+                    shape = RoundedCornerShape(12.dp),
                     colors = CardDefaults.cardColors(containerColor = SurfaceDark)
                 ) {
                     Row(
@@ -671,20 +741,68 @@ fun ScheduleAndMstScreen(
                                     examDateInput = LocalDate.ofEpochDay(exam.examEpochDay).toString()
                                     timeSlotInput = exam.timeSlotLabel
                                     editingExam = exam
-                                }
+                                },
+                                modifier = Modifier.heightIn(min = 48.dp)
                             ) {
                                 Text("Edit")
                             }
                             TextButton(
-                                onClick = { examToDelete = exam }
+                                onClick = { examToDelete = exam },
+                                modifier = Modifier.heightIn(min = 48.dp)
                             ) {
-                                Text("Delete", color = MaterialTheme.colorScheme.error)
+                                Text("Delete", color = DangerRed)
                             }
                         }
                     }
                 }
             }
         }
+    }
+
+    activePickerTarget?.let { target ->
+        val initialMinutes = when (target) {
+            ActiveTimePickerTarget.LUNCH_START -> pendingLunchStart
+            ActiveTimePickerTarget.LUNCH_END -> pendingLunchEnd
+            ActiveTimePickerTarget.CHECK_IN_TIME -> pendingCheckInTime
+        }
+        val title = when (target) {
+            ActiveTimePickerTarget.LUNCH_START -> "Select Lunch Start"
+            ActiveTimePickerTarget.LUNCH_END -> "Select Lunch End"
+            ActiveTimePickerTarget.CHECK_IN_TIME -> "Select Check-In Time"
+        }
+        val pickerState = rememberTimePickerState(
+            initialHour = initialMinutes / 60,
+            initialMinute = initialMinutes % 60,
+            is24Hour = !use12Hour
+        )
+        AlertDialog(
+            onDismissRequest = { activePickerTarget = null },
+            containerColor = SurfaceDark,
+            title = { Text(title, color = TextPrimaryDark, fontWeight = FontWeight.SemiBold) },
+            text = { TimePicker(state = pickerState) },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        val picked = pickerState.hour * 60 + pickerState.minute
+                        when (target) {
+                            ActiveTimePickerTarget.LUNCH_START -> pendingLunchStart = picked
+                            ActiveTimePickerTarget.LUNCH_END -> pendingLunchEnd = picked
+                            ActiveTimePickerTarget.CHECK_IN_TIME -> pendingCheckInTime = picked
+                        }
+                        lunchErrorText = null
+                        checkInErrorText = null
+                        activePickerTarget = null
+                    }
+                ) {
+                    Text("Set Time")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { activePickerTarget = null }) {
+                    Text("Cancel", color = TextSecondaryDark)
+                }
+            }
+        )
     }
 
     if (examToDelete != null) {
@@ -701,10 +819,12 @@ fun ScheduleAndMstScreen(
                         if (editingExam?.id == exam.id) {
                             editingExam = null
                             examDateInput = LocalDate.now().plusDays(1).toString()
-                            timeSlotInput = "01:45 PM - 02:30 PM"
+                            timeSlotInput = defaultMstTimeSlot
                             mstNumber = 1
                         }
                         examToDelete = null
+                        statusText = "Deleted MST exam."
+                        isStatusError = false
                         onShowMessage("Deleted MST exam.")
                     }
                 ) {
@@ -739,12 +859,19 @@ fun ScheduleAndMstScreen(
                         viewModel.restoreFromJson(jsonToRestore) { res ->
                             isTransferring = false
                             pendingRestoreJson = null
-                            val msg = res.fold(
-                                onSuccess = { it },
-                                onFailure = { "Restore failed: ${it.localizedMessage ?: "Invalid JSON"}" }
+                            res.fold(
+                                onSuccess = { msg ->
+                                    statusText = msg
+                                    isStatusError = false
+                                    onShowMessage(msg)
+                                },
+                                onFailure = { err ->
+                                    val msg = "Restore failed: ${err.localizedMessage ?: "Invalid JSON"}"
+                                    statusText = msg
+                                    isStatusError = true
+                                    onShowMessage(msg)
+                                }
                             )
-                            statusText = msg
-                            onShowMessage(msg)
                         }
                     }
                 ) {
@@ -760,5 +887,48 @@ fun ScheduleAndMstScreen(
                 }
             }
         )
+    }
+}
+
+@Composable
+private fun TimeSelectorField(
+    label: String,
+    value: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(12.dp),
+        color = SurfaceElevatedDark,
+        border = BorderStroke(1.dp, BorderSubtleDark),
+        modifier = modifier.heightIn(min = 56.dp)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = TextSecondaryDark
+                )
+                Text(
+                    text = value,
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = TextPrimaryDark
+                )
+            }
+            Icon(
+                imageVector = Icons.Default.AccessTime,
+                contentDescription = "Pick $label time",
+                tint = TextSecondaryDark
+            )
+        }
     }
 }

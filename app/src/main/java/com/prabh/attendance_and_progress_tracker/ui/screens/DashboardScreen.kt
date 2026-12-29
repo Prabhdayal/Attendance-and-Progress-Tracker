@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -18,6 +19,7 @@ import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
@@ -48,12 +50,14 @@ import com.prabh.attendance_and_progress_tracker.ui.theme.AccentPrimary
 import com.prabh.attendance_and_progress_tracker.ui.theme.BackgroundDark
 import com.prabh.attendance_and_progress_tracker.ui.theme.SafeGreen
 import com.prabh.attendance_and_progress_tracker.ui.theme.SurfaceDark
+import com.prabh.attendance_and_progress_tracker.ui.theme.SurfaceElevatedDark
 import com.prabh.attendance_and_progress_tracker.ui.theme.TextPrimaryDark
 import com.prabh.attendance_and_progress_tracker.ui.theme.TextSecondaryDark
 import com.prabh.attendance_and_progress_tracker.ui.theme.WarningAmber
 import com.prabh.attendance_and_progress_tracker.viewmodel.AttendanceViewModel
 import java.time.LocalDate
 import java.util.Locale
+import kotlin.math.roundToInt
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -66,15 +70,19 @@ fun DashboardScreen(
 ) {
     val state by viewModel.uiState.collectAsState()
     val showCheckInDialog by viewModel.showCheckInDialog.collectAsState()
+    val checkInWindowExpired by viewModel.checkInWindowExpired.collectAsState()
     val checkInTimeMins by viewModel.checkInTimeMinutes.collectAsState()
     val checkInTimeoutMins by viewModel.checkInTimeoutMinutes.collectAsState()
     val use12HourClock by viewModel.use12HourClock.collectAsState()
 
     var showAddDialog by remember { mutableStateOf(false) }
     var showSemesterDialog by remember { mutableStateOf(false) }
+    val today = remember { LocalDate.now() }
 
-    LaunchedEffect(state.timetableSlots, state.holidays) {
-        viewModel.evaluateMorningCheckIn(onAutoAbsentNotification = onShowMessage)
+    LaunchedEffect(state.isLoaded, state.timetableSlots, state.holidays, state.mstExams) {
+        if (state.isLoaded) {
+            viewModel.evaluateMorningCheckIn(currentDate = today)
+        }
     }
 
     val targetThreshold = remember(state.subjects) {
@@ -139,40 +147,63 @@ fun DashboardScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding),
-            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 88.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             item {
                 Card(
                     modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(14.dp),
+                    shape = RoundedCornerShape(16.dp),
                     colors = CardDefaults.cardColors(containerColor = SurfaceDark)
                 ) {
                     Column(
                         modifier = Modifier.padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Column {
-                                Text(
-                                    text = "Overall Attendance",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = TextSecondaryDark
-                                )
-                                Text(
-                                    text = "${String.format(Locale.US, "%.1f", state.overallPercentage)}%",
-                                    style = MaterialTheme.typography.headlineMedium,
-                                    fontWeight = FontWeight.Bold,
-                                    color = overallColor
-                                )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(14.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier.size(60.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    CircularProgressIndicator(
+                                        progress = { (state.overallPercentage / 100.0).toFloat().coerceIn(0f, 1f) },
+                                        modifier = Modifier.fillMaxSize(),
+                                        color = overallColor,
+                                        trackColor = SurfaceElevatedDark,
+                                        strokeWidth = 6.dp
+                                    )
+                                    Text(
+                                        text = "${state.overallPercentage.roundToInt()}%",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = TextPrimaryDark
+                                    )
+                                }
+                                Column {
+                                    Text(
+                                        text = "Overall Attendance",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = TextPrimaryDark
+                                    )
+                                    Text(
+                                        text = "Target: ${String.format(Locale.US, "%.1f", targetThreshold)}% • ${state.subjects.size} subject(s)",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = TextSecondaryDark
+                                    )
+                                }
                             }
 
                             Surface(
-                                shape = RoundedCornerShape(8.dp),
+                                shape = RoundedCornerShape(10.dp),
                                 color = MaterialTheme.colorScheme.surfaceVariant,
                                 modifier = Modifier.clickable { showSemesterDialog = true }
                             ) {
@@ -181,16 +212,10 @@ fun DashboardScreen(
                                     style = MaterialTheme.typography.labelLarge,
                                     fontWeight = FontWeight.SemiBold,
                                     color = TextPrimaryDark,
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
                                 )
                             }
                         }
-
-                        Text(
-                            text = "Target: ${String.format(Locale.US, "%.1f", targetThreshold)}% • ${state.subjects.size} subject(s) tracked",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = TextSecondaryDark
-                        )
                     }
                 }
             }
@@ -291,20 +316,26 @@ fun DashboardScreen(
     }
 
     if (showCheckInDialog) {
-        val todayDayOfWeek = LocalDate.now().dayOfWeek.value
-        val todaySlots = state.timetableSlots.filter { it.dayOfWeek == todayDayOfWeek }
-        val todaySlotsSummary = todaySlots.map { slot ->
-            val subjectName = state.subjects.firstOrNull { it.subject.id == slot.subjectId }?.subject?.name ?: "Subject"
-            val timeRange = formatSlotTimeRange(slot.startMinutesOfDay, slot.durationMinutes, use12HourClock)
-            subjectName to timeRange
+        val todayDayOfWeek = today.dayOfWeek.value
+        val todaySlotsSummary = remember(state.timetableSlots, state.subjects, use12HourClock, todayDayOfWeek) {
+            state.timetableSlots
+                .filter { it.dayOfWeek == todayDayOfWeek }
+                .sortedBy { it.startMinutesOfDay }
+                .map { slot ->
+                    val subjectName = state.subjects.firstOrNull { it.subject.id == slot.subjectId }?.subject?.name ?: "Subject"
+                    val timeRange = formatSlotTimeRange(slot.startMinutesOfDay, slot.durationMinutes, use12HourClock)
+                    subjectName to timeRange
+                }
         }
 
         MorningCheckInDialog(
-            onAttendingToday = { viewModel.confirmAttendingToday() },
+            date = today,
+            isWindowExpired = checkInWindowExpired,
+            onAttendingToday = { viewModel.confirmAttendingToday(currentDate = today) },
             onMarkAllAbsent = {
-                viewModel.markAllAbsentToday(onNotification = onShowMessage)
+                viewModel.markAllAbsentToday(currentDate = today, onNotification = onShowMessage)
             },
-            onDismiss = { viewModel.dismissCheckInDialog() },
+            onDismiss = { viewModel.dismissCheckInDialog(currentDate = today) },
             checkInTimeMinutes = checkInTimeMins,
             timeoutMinutes = checkInTimeoutMins,
             use12HourClock = use12HourClock,

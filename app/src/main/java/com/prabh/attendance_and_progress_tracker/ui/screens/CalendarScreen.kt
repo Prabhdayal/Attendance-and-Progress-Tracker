@@ -49,6 +49,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -104,6 +106,11 @@ fun CalendarScreen(
     val selectedDayOfWeek = selectedDate.dayOfWeek.value // 1=Mon..7=Sun
     val selectedSlots = remember(slotsByDay, selectedDayOfWeek) {
         slotsByDay[selectedDayOfWeek].orEmpty().sortedBy { it.lectureNumber }
+    }
+    val logsForSelectedDay = remember(state.allLogs, selectedEpochDay) {
+        state.allLogs
+            .filter { it.epochDay == selectedEpochDay }
+            .associateBy { it.subjectId }
     }
     val isSelectedHoliday = selectedEpochDay in allHolidayDays
     val selectedHolidayLabel = state.holidays
@@ -238,7 +245,14 @@ fun CalendarScreen(
                                                 color = ringColor,
                                                 shape = CircleShape
                                             )
-                                            .clickable { selectedDate = date },
+                                            .clickable { selectedDate = date }
+                                            .semantics {
+                                                contentDescription = buildString {
+                                                    append(date.toString())
+                                                    if (isHoliday) append(", Holiday")
+                                                    if (subjectColors.isNotEmpty()) append(", ${subjectColors.size} class(es)")
+                                                }
+                                            },
                                         contentAlignment = Alignment.Center
                                     ) {
                                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -350,9 +364,7 @@ fun CalendarScreen(
                     val subjectItem = subjectsById[slot.subjectId]
                     val subjectName = subjectItem?.subject?.name ?: "Unknown Subject"
                     val dotColor = Color(subjectItem?.subject?.colorHex ?: 0xFF4F8EF7)
-                    val log = state.allLogs.firstOrNull {
-                        it.subjectId == slot.subjectId && it.epochDay == selectedEpochDay
-                    }
+                    val log = logsForSelectedDay[slot.subjectId]
                     val statusText = when (log?.status) {
                         AttendanceStatus.PRESENT -> "Attended"
                         AttendanceStatus.ABSENT -> "Missed"

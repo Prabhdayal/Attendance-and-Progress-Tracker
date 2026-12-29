@@ -144,8 +144,11 @@ fun SubjectDetailScreen(
     val lunchWindowLabel by viewModel.lunchWindowLabel.collectAsState()
     var isPm by remember { mutableStateOf(false) }
     var selectedDay by remember { mutableIntStateOf(1) } // 1 = Mon .. 5 = Fri
-    var startHour by remember { mutableStateOf("09") }
-    var startMinute by remember { mutableStateOf("00") }
+    val initialSlotTime = remember(subject.id, use12Hour, lunchWindow.second) {
+        splitMinutesToFields(defaultMinutesForLecture(1, lunchWindow.second), use12Hour)
+    }
+    var startHour by remember(subject.id) { mutableStateOf(initialSlotTime.first) }
+    var startMinute by remember(subject.id) { mutableStateOf(initialSlotTime.second) }
     var slotStatusMessage by remember { mutableStateOf("") }
 
     var selectedLecture by remember(subject.id) { mutableIntStateOf(1) }
@@ -368,6 +371,7 @@ fun SubjectDetailScreen(
                                         if (mst1.trim().toDoubleOrNull() == null) {
                                             mst2 = ""
                                         }
+                                        marksSavedMessage = ""
                                     },
                                     label = { Text("MST 1") },
                                     singleLine = true,
@@ -380,7 +384,10 @@ fun SubjectDetailScreen(
                                 OutlinedTextField(
                                     value = mst2,
                                     onValueChange = {
-                                        if (mst1Entered) mst2 = sanitizeDecimalInput(it)
+                                        if (mst1Entered) {
+                                            mst2 = sanitizeDecimalInput(it)
+                                            marksSavedMessage = ""
+                                        }
                                     },
                                     label = { Text("MST 2") },
                                     enabled = mst1Entered,
@@ -404,7 +411,10 @@ fun SubjectDetailScreen(
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 OutlinedTextField(
                                     value = quiz1,
-                                    onValueChange = { quiz1 = sanitizeDecimalInput(it) },
+                                    onValueChange = {
+                                        quiz1 = sanitizeDecimalInput(it)
+                                        marksSavedMessage = ""
+                                    },
                                     label = { Text("Quiz 1") },
                                     singleLine = true,
                                     keyboardOptions = KeyboardOptions(
@@ -415,7 +425,10 @@ fun SubjectDetailScreen(
                                 )
                                 OutlinedTextField(
                                     value = quiz2,
-                                    onValueChange = { quiz2 = sanitizeDecimalInput(it) },
+                                    onValueChange = {
+                                        quiz2 = sanitizeDecimalInput(it)
+                                        marksSavedMessage = ""
+                                    },
                                     label = { Text("Quiz 2") },
                                     singleLine = true,
                                     keyboardOptions = KeyboardOptions(
@@ -428,7 +441,10 @@ fun SubjectDetailScreen(
 
                             OutlinedTextField(
                                 value = assignment,
-                                onValueChange = { assignment = sanitizeDecimalInput(it) },
+                                onValueChange = {
+                                    assignment = sanitizeDecimalInput(it)
+                                    marksSavedMessage = ""
+                                },
                                 label = { Text("Custom Assignment Marks") },
                                 singleLine = true,
                                 keyboardOptions = KeyboardOptions(
@@ -827,6 +843,22 @@ fun SubjectDetailScreen(
                             modifier = Modifier.fillMaxWidth()
                         )
 
+                        val retroEpochDay = retroDate.toEpochDay()
+                        val isRetroWeekend = retroDate.dayOfWeek == DayOfWeek.SATURDAY ||
+                            retroDate.dayOfWeek == DayOfWeek.SUNDAY
+                        val isRetroHoliday = state.holidays.any { it.epochDay == retroEpochDay }
+                        if (isRetroWeekend || isRetroHoliday) {
+                            Text(
+                                text = if (isRetroHoliday) {
+                                    "Note: Selected date is marked as a holiday."
+                                } else {
+                                    "Note: Selected date is a weekend."
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = com.prabh.attendance_and_progress_tracker.ui.theme.WarningAmber
+                            )
+                        }
+
                         Button(
                             onClick = { showRetroConfirmDialog = true },
                             modifier = Modifier.fillMaxWidth()
@@ -883,7 +915,7 @@ fun SubjectDetailScreen(
                             }
                         }
                         Text(
-                            text = "${log.status.name} (LOCKED)",
+                            text = if (log.isLocked) "${log.status.name} (LOCKED)" else log.status.name,
                             style = MaterialTheme.typography.labelMedium,
                             fontWeight = FontWeight.Bold,
                             color = TextSecondaryDark
