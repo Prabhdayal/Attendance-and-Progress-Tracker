@@ -1,6 +1,8 @@
 package com.prabh.attendance_and_progress_tracker.ui.screens
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -13,6 +15,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -25,6 +28,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -46,15 +50,19 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import com.prabh.attendance_and_progress_tracker.data.local.AssignmentEntity
 import com.prabh.attendance_and_progress_tracker.data.local.AttendanceStatus
 import com.prabh.attendance_and_progress_tracker.data.local.TimetableEntity
 import com.prabh.attendance_and_progress_tracker.domain.AttendanceCalculator
 import com.prabh.attendance_and_progress_tracker.domain.SemesterType
+import com.prabh.attendance_and_progress_tracker.ui.components.EditSubjectDialog
 import com.prabh.attendance_and_progress_tracker.ui.theme.BackgroundDark
 import com.prabh.attendance_and_progress_tracker.ui.theme.DangerRed
 import com.prabh.attendance_and_progress_tracker.ui.theme.SafeGreen
@@ -155,6 +163,13 @@ fun SubjectDetailScreen(
     var lectureRoom by remember(subject.id) { mutableStateOf(subject.roomLocation) }
     var editingSlot by remember(subject.id) { mutableStateOf<TimetableEntity?>(null) }
     var showDeleteSubjectDialog by remember { mutableStateOf(false) }
+    var showEditSubjectDialog by remember { mutableStateOf(false) }
+    val subjectAssignments = remember(state.allAssignments, subject.id) {
+        (1..4).map { num ->
+            state.allAssignments.firstOrNull { it.subjectId == subject.id && it.assignmentNumber == num }
+                ?: AssignmentEntity(subjectId = subject.id, assignmentNumber = num)
+        }
+    }
 
     // MST 2 marks are only allowed once MST 1 marks are entered
     val mst1Entered = mst1.trim().toDoubleOrNull() != null
@@ -237,11 +252,22 @@ fun SubjectDetailScreen(
         topBar = {
             TopAppBar(
                 title = {
-                    Text(
-                        text = subject.name,
-                        color = TextPrimaryDark,
-                        fontWeight = FontWeight.Bold
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(12.dp)
+                                .clip(CircleShape)
+                                .background(Color(subject.colorHex))
+                        )
+                        Text(
+                            text = subject.name,
+                            color = TextPrimaryDark,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
                 },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
@@ -253,6 +279,13 @@ fun SubjectDetailScreen(
                     }
                 },
                 actions = {
+                    IconButton(onClick = { showEditSubjectDialog = true }) {
+                        Icon(
+                            imageVector = Icons.Default.Edit,
+                            contentDescription = "Edit Subject & Color",
+                            tint = TextPrimaryDark
+                        )
+                    }
                     IconButton(onClick = { showDeleteSubjectDialog = true }) {
                         Icon(
                             imageVector = Icons.Default.Delete,
@@ -470,6 +503,151 @@ fun SubjectDetailScreen(
                                     style = MaterialTheme.typography.bodySmall,
                                     color = SafeGreen
                                 )
+                            }
+                        }
+                    }
+                }
+            }
+
+            // --- #17 Assignments Checklist (4 per Subject) ---
+            item {
+                val submittedCount = subjectAssignments.count { it.isSubmitted }
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(14.dp),
+                    colors = CardDefaults.cardColors(containerColor = SurfaceDark)
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "Assignments (4 Required)",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = TextPrimaryDark
+                            )
+                            Text(
+                                text = "$submittedCount / 4 submitted",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = if (submittedCount == 4) SafeGreen else TextSecondaryDark
+                            )
+                        }
+
+                        subjectAssignments.forEach { assignmentItem ->
+                            var dueInput by remember(assignmentItem.id, assignmentItem.dueEpochDay) {
+                                mutableStateOf(
+                                    assignmentItem.dueEpochDay?.let { LocalDate.ofEpochDay(it).toString() }.orEmpty()
+                                )
+                            }
+                            var marksInput by remember(assignmentItem.id, assignmentItem.marks) {
+                                mutableStateOf(assignmentItem.marks?.toString().orEmpty())
+                            }
+                            var dateError by remember(assignmentItem.assignmentNumber) { mutableStateOf(false) }
+
+                            Card(
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = RoundedCornerShape(10.dp),
+                                colors = CardDefaults.cardColors(containerColor = SurfaceElevatedDark)
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            Checkbox(
+                                                checked = assignmentItem.isSubmitted,
+                                                onCheckedChange = { checked ->
+                                                    val parsedDate = if (dueInput.isBlank()) null else runCatching { LocalDate.parse(dueInput.trim()).toEpochDay() }.getOrNull()
+                                                    viewModel.upsertAssignment(
+                                                        subjectId = subject.id,
+                                                        assignmentNumber = assignmentItem.assignmentNumber,
+                                                        title = assignmentItem.title.ifBlank { "Assignment ${assignmentItem.assignmentNumber}" },
+                                                        dueEpochDay = parsedDate ?: assignmentItem.dueEpochDay,
+                                                        isSubmitted = checked,
+                                                        marks = marksInput.toDoubleOrNull()
+                                                    )
+                                                }
+                                            )
+                                            Text(
+                                                text = "Assignment ${assignmentItem.assignmentNumber}",
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = if (assignmentItem.isSubmitted) SafeGreen else TextPrimaryDark
+                                            )
+                                        }
+                                        Text(
+                                            text = if (assignmentItem.isSubmitted) "Submitted" else "Pending",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = if (assignmentItem.isSubmitted) SafeGreen else TextSecondaryDark
+                                        )
+                                    }
+
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        OutlinedTextField(
+                                            value = dueInput,
+                                            onValueChange = {
+                                                dueInput = it
+                                                dateError = false
+                                            },
+                                            label = { Text("Due (YYYY-MM-DD)") },
+                                            singleLine = true,
+                                            isError = dateError,
+                                            modifier = Modifier.weight(1.4f)
+                                        )
+                                        OutlinedTextField(
+                                            value = marksInput,
+                                            onValueChange = { marksInput = sanitizeDecimalInput(it) },
+                                            label = { Text("Marks") },
+                                            singleLine = true,
+                                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                                            modifier = Modifier.weight(0.8f)
+                                        )
+                                    }
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.End
+                                    ) {
+                                        TextButton(
+                                            onClick = {
+                                                val parsedDate = if (dueInput.isBlank()) {
+                                                    null
+                                                } else {
+                                                    runCatching { LocalDate.parse(dueInput.trim()).toEpochDay() }.getOrNull()
+                                                }
+                                                if (dueInput.isNotBlank() && parsedDate == null) {
+                                                    dateError = true
+                                                    return@TextButton
+                                                }
+                                                viewModel.upsertAssignment(
+                                                    subjectId = subject.id,
+                                                    assignmentNumber = assignmentItem.assignmentNumber,
+                                                    title = "Assignment ${assignmentItem.assignmentNumber}",
+                                                    dueEpochDay = parsedDate,
+                                                    isSubmitted = assignmentItem.isSubmitted,
+                                                    marks = marksInput.toDoubleOrNull()
+                                                )
+                                            }
+                                        ) {
+                                            Text("Save A${assignmentItem.assignmentNumber}")
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
@@ -964,6 +1142,24 @@ fun SubjectDetailScreen(
                 TextButton(onClick = { showRetroConfirmDialog = false }) {
                     Text("Cancel", color = TextSecondaryDark)
                 }
+            }
+        )
+    }
+
+    if (showEditSubjectDialog) {
+        EditSubjectDialog(
+            subject = subject,
+            onDismiss = { showEditSubjectDialog = false },
+            onConfirm = { name, code, room, colorHex, targetPct, isLab ->
+                viewModel.updateSubjectDetails(
+                    subjectId = subject.id,
+                    name = name,
+                    code = code,
+                    roomLocation = room,
+                    colorHex = colorHex,
+                    targetPercentage = targetPct,
+                    isLab = isLab
+                )
             }
         )
     }

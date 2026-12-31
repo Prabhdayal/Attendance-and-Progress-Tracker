@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.prabh.attendance_and_progress_tracker.data.local.AppPreferences
+import com.prabh.attendance_and_progress_tracker.data.local.AssignmentEntity
 import com.prabh.attendance_and_progress_tracker.data.local.AttendanceLogEntity
 import com.prabh.attendance_and_progress_tracker.data.local.AttendanceStatus
 import com.prabh.attendance_and_progress_tracker.data.local.HolidayDao
@@ -21,6 +22,8 @@ import com.prabh.attendance_and_progress_tracker.ui.screens.DEFAULT_LUNCH_END_MI
 import com.prabh.attendance_and_progress_tracker.ui.screens.DEFAULT_LUNCH_START_MINUTES
 import com.prabh.attendance_and_progress_tracker.ui.screens.defaultMinutesForLecture
 import com.prabh.attendance_and_progress_tracker.ui.screens.formatLunchWindow
+import com.prabh.attendance_and_progress_tracker.ui.theme.SubjectColorPalette
+import com.prabh.attendance_and_progress_tracker.ui.theme.nextDistinctSubjectColorHex
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -50,6 +53,7 @@ data class AttendanceUiState(
     val timetableSlots: List<TimetableEntity> = emptyList(),
     val mstExams: List<MstExamEntity> = emptyList(),
     val holidays: List<HolidayEntity> = emptyList(),
+    val allAssignments: List<AssignmentEntity> = emptyList(),
     val semesterNumber: Int = 5,
     val semesterType: SemesterType = SemesterType.ODD,
     val overallPercentage: Double = 100.0,
@@ -59,7 +63,8 @@ data class AttendanceUiState(
 class AttendanceViewModel(
     private val repository: AttendanceRepository,
     private val holidayDao: HolidayDao,
-    private val preferences: AppPreferences
+    private val preferences: AppPreferences,
+    private val onScheduleChanged: (() -> Unit)? = null
 ) : ViewModel() {
 
     private val semesterNumberFlow = MutableStateFlow(preferences.getSemesterNumber())
@@ -88,6 +93,7 @@ class AttendanceViewModel(
             repository.observeAllSlots(),
             repository.observeMstExams(),
             holidayDao.observeAll(),
+            repository.observeAllAssignments(),
             semesterNumberFlow,
             semesterTypeFlow
         )
@@ -102,8 +108,10 @@ class AttendanceViewModel(
         val exams = values[3] as List<MstExamEntity>
         @Suppress("UNCHECKED_CAST")
         val holidays = values[4] as List<HolidayEntity>
-        val semesterNumber = values[5] as Int
-        val semesterType = values[6] as SemesterType
+        @Suppress("UNCHECKED_CAST")
+        val assignments = values[5] as List<AssignmentEntity>
+        val semesterNumber = values[6] as Int
+        val semesterType = values[7] as SemesterType
 
         val today = LocalDate.now()
         val todayEpochDay = today.toEpochDay()
@@ -176,6 +184,7 @@ class AttendanceViewModel(
             timetableSlots = slots,
             mstExams = exams,
             holidays = holidays,
+            allAssignments = assignments,
             semesterNumber = semesterNumber,
             semesterType = semesterType,
             overallPercentage = overallPercent,
@@ -208,6 +217,7 @@ class AttendanceViewModel(
                     )
                 )
             }
+            onScheduleChanged?.invoke()
         }
     }
 
@@ -220,12 +230,14 @@ class AttendanceViewModel(
                     isFromDeviceCalendar = false
                 )
             )
+            onScheduleChanged?.invoke()
         }
     }
 
     fun removeHoliday(epochDay: Long) {
         viewModelScope.launch {
             holidayDao.deleteByEpochDay(epochDay)
+            onScheduleChanged?.invoke()
         }
     }
 
@@ -313,18 +325,171 @@ class AttendanceViewModel(
             _showCheckInDialog.value = false
             _checkInWindowExpired.value = false
         }
+        onScheduleChanged?.invoke()
     }
 
     fun setCheckInTimeMinutes(minutes: Int) {
         val clamped = minutes.coerceIn(0, 1439)
         preferences.setCheckInTimeMinutes(clamped)
         checkInTimeMinutesFlow.value = clamped
+        onScheduleChanged?.invoke()
     }
 
     fun setCheckInTimeoutMinutes(minutes: Int) {
         val clamped = minutes.coerceIn(1, 180)
         preferences.setCheckInTimeoutMinutes(clamped)
         checkInTimeoutMinutesFlow.value = clamped
+        onScheduleChanged?.invoke()
+    }
+
+    // --- Reminder Engine Settings ---
+    private val classRemindersEnabledFlow = MutableStateFlow(preferences.isClassRemindersEnabled())
+    val classRemindersEnabled: StateFlow<Boolean> = classRemindersEnabledFlow.asStateFlow()
+
+    private val mstRemindersEnabledFlow = MutableStateFlow(preferences.isMstRemindersEnabled())
+    val mstRemindersEnabled: StateFlow<Boolean> = mstRemindersEnabledFlow.asStateFlow()
+
+    private val mstReminderTimeMinutesFlow = MutableStateFlow(preferences.getMstReminderTimeMinutes())
+    val mstReminderTimeMinutes: StateFlow<Int> = mstReminderTimeMinutesFlow.asStateFlow()
+
+    private val labRemindersEnabledFlow = MutableStateFlow(preferences.isLabRemindersEnabled())
+    val labRemindersEnabled: StateFlow<Boolean> = labRemindersEnabledFlow.asStateFlow()
+
+    private val labReminderTimeMinutesFlow = MutableStateFlow(preferences.getLabReminderTimeMinutes())
+    val labReminderTimeMinutes: StateFlow<Int> = labReminderTimeMinutesFlow.asStateFlow()
+
+    private val assignmentRemindersEnabledFlow = MutableStateFlow(preferences.isAssignmentRemindersEnabled())
+    val assignmentRemindersEnabled: StateFlow<Boolean> = assignmentRemindersEnabledFlow.asStateFlow()
+
+    private val assignmentReminderTimeMinutesFlow = MutableStateFlow(preferences.getAssignmentReminderTimeMinutes())
+    val assignmentReminderTimeMinutes: StateFlow<Int> = assignmentReminderTimeMinutesFlow.asStateFlow()
+
+    private val assignmentLeadDaysFirstFlow = MutableStateFlow(preferences.getAssignmentLeadDaysFirst())
+    val assignmentLeadDaysFirst: StateFlow<Int> = assignmentLeadDaysFirstFlow.asStateFlow()
+
+    private val assignmentLeadDaysSecondFlow = MutableStateFlow(preferences.getAssignmentLeadDaysSecond())
+    val assignmentLeadDaysSecond: StateFlow<Int> = assignmentLeadDaysSecondFlow.asStateFlow()
+
+    private val mstMaxMarksFlow = MutableStateFlow(preferences.getMstMaxMarks())
+    val mstMaxMarks: StateFlow<Double> = mstMaxMarksFlow.asStateFlow()
+
+    fun setClassRemindersEnabled(enabled: Boolean) {
+        preferences.setClassRemindersEnabled(enabled)
+        classRemindersEnabledFlow.value = enabled
+        onScheduleChanged?.invoke()
+    }
+
+    fun setMstRemindersEnabled(enabled: Boolean) {
+        preferences.setMstRemindersEnabled(enabled)
+        mstRemindersEnabledFlow.value = enabled
+        onScheduleChanged?.invoke()
+    }
+
+    fun setMstReminderTimeMinutes(minutes: Int) {
+        preferences.setMstReminderTimeMinutes(minutes)
+        mstReminderTimeMinutesFlow.value = preferences.getMstReminderTimeMinutes()
+        onScheduleChanged?.invoke()
+    }
+
+    fun setLabRemindersEnabled(enabled: Boolean) {
+        preferences.setLabRemindersEnabled(enabled)
+        labRemindersEnabledFlow.value = enabled
+        onScheduleChanged?.invoke()
+    }
+
+    fun setLabReminderTimeMinutes(minutes: Int) {
+        preferences.setLabReminderTimeMinutes(minutes)
+        labReminderTimeMinutesFlow.value = preferences.getLabReminderTimeMinutes()
+        onScheduleChanged?.invoke()
+    }
+
+    fun setAssignmentRemindersEnabled(enabled: Boolean) {
+        preferences.setAssignmentRemindersEnabled(enabled)
+        assignmentRemindersEnabledFlow.value = enabled
+        onScheduleChanged?.invoke()
+    }
+
+    fun setAssignmentReminderTimeMinutes(minutes: Int) {
+        preferences.setAssignmentReminderTimeMinutes(minutes)
+        assignmentReminderTimeMinutesFlow.value = preferences.getAssignmentReminderTimeMinutes()
+        onScheduleChanged?.invoke()
+    }
+
+    fun setAssignmentLeadDays(firstDays: Int, secondDays: Int) {
+        preferences.setAssignmentLeadDaysFirst(firstDays)
+        preferences.setAssignmentLeadDaysSecond(secondDays)
+        assignmentLeadDaysFirstFlow.value = preferences.getAssignmentLeadDaysFirst()
+        assignmentLeadDaysSecondFlow.value = preferences.getAssignmentLeadDaysSecond()
+        onScheduleChanged?.invoke()
+    }
+
+    fun setMstMaxMarks(maxMarks: Double) {
+        preferences.setMstMaxMarks(maxMarks)
+        mstMaxMarksFlow.value = preferences.getMstMaxMarks()
+    }
+
+    fun upsertAssignment(
+        subjectId: Long,
+        assignmentNumber: Int,
+        title: String,
+        dueEpochDay: Long?,
+        isSubmitted: Boolean,
+        marks: Double?
+    ) {
+        val number = assignmentNumber.coerceIn(1, 4)
+        viewModelScope.launch {
+            val existing = uiState.value.allAssignments.firstOrNull {
+                it.subjectId == subjectId && it.assignmentNumber == number
+            }
+            repository.upsertAssignment(
+                AssignmentEntity(
+                    id = existing?.id ?: 0L,
+                    subjectId = subjectId,
+                    assignmentNumber = number,
+                    title = title.trim(),
+                    dueEpochDay = dueEpochDay,
+                    isSubmitted = isSubmitted,
+                    marks = marks
+                )
+            )
+            onScheduleChanged?.invoke()
+        }
+    }
+
+    fun assignUniqueColorsToSubjects() {
+        viewModelScope.launch {
+            val sorted = uiState.value.subjects.map { it.subject }.sortedBy { it.id }
+            sorted.forEachIndexed { index, subject ->
+                val targetColor = SubjectColorPalette[index % SubjectColorPalette.size]
+                if (subject.colorHex != targetColor) {
+                    repository.updateSubjectDetails(
+                        subjectId = subject.id,
+                        name = subject.name,
+                        code = subject.code,
+                        roomLocation = subject.roomLocation,
+                        colorHex = targetColor,
+                        targetPercentage = subject.targetPercentage,
+                        isLab = subject.isLab
+                    )
+                }
+            }
+        }
+    }
+
+    private var checkedInitialDuplicateColors = false
+    fun autoFixDuplicateDefaultColorsIfNeeded() {
+        if (checkedInitialDuplicateColors || !uiState.value.isLoaded) return
+        val subjects = uiState.value.subjects.map { it.subject }
+        if (subjects.size <= 1) {
+            checkedInitialDuplicateColors = true
+            return
+        }
+        val defaultBlue = 0xFF4F8EF7L
+        val allSameDefault = subjects.all { it.colorHex == defaultBlue }
+        checkedInitialDuplicateColors = true
+        if (allSameDefault) {
+            assignUniqueColorsToSubjects()
+        }
     }
 
     fun resetCheckInDefaults() {
@@ -455,6 +620,7 @@ class AttendanceViewModel(
                     timeSlotLabel = timeSlotLabel.trim()
                 )
             )
+            onScheduleChanged?.invoke()
         }
     }
 
@@ -466,19 +632,21 @@ class AttendanceViewModel(
                     timeSlotLabel = exam.timeSlotLabel.trim()
                 )
             )
+            onScheduleChanged?.invoke()
         }
     }
 
     fun deleteMstExam(exam: MstExamEntity) {
         viewModelScope.launch {
             repository.deleteMstExam(exam)
+            onScheduleChanged?.invoke()
         }
     }
 
     fun buildBackupJson(): String {
         val state = uiState.value
         val root = JSONObject()
-        root.put("version", 3)
+        root.put("version", 4)
         root.put("exportedAtEpochDay", LocalDate.now().toEpochDay())
         root.put("semesterNumber", state.semesterNumber)
         root.put("semesterType", state.semesterType.name)
@@ -488,6 +656,16 @@ class AttendanceViewModel(
         root.put("checkInEnabled", checkInEnabledFlow.value)
         root.put("checkInTimeMinutes", checkInTimeMinutesFlow.value)
         root.put("checkInTimeoutMinutes", checkInTimeoutMinutesFlow.value)
+        root.put("classRemindersEnabled", classRemindersEnabledFlow.value)
+        root.put("mstRemindersEnabled", mstRemindersEnabledFlow.value)
+        root.put("mstReminderTimeMinutes", mstReminderTimeMinutesFlow.value)
+        root.put("labRemindersEnabled", labRemindersEnabledFlow.value)
+        root.put("labReminderTimeMinutes", labReminderTimeMinutesFlow.value)
+        root.put("assignmentRemindersEnabled", assignmentRemindersEnabledFlow.value)
+        root.put("assignmentReminderTimeMinutes", assignmentReminderTimeMinutesFlow.value)
+        root.put("assignmentLeadDaysFirst", assignmentLeadDaysFirstFlow.value)
+        root.put("assignmentLeadDaysSecond", assignmentLeadDaysSecondFlow.value)
+        root.put("mstMaxMarks", mstMaxMarksFlow.value)
 
         val subjectsArray = JSONArray()
         state.subjects.forEach { item ->
@@ -568,6 +746,21 @@ class AttendanceViewModel(
             )
         }
         root.put("holidays", holidaysArray)
+
+        val assignmentsArray = JSONArray()
+        state.allAssignments.forEach { assignment ->
+            assignmentsArray.put(
+                JSONObject().apply {
+                    put("subjectId", assignment.subjectId)
+                    put("assignmentNumber", assignment.assignmentNumber)
+                    put("title", assignment.title)
+                    put("dueEpochDay", assignment.dueEpochDay)
+                    put("isSubmitted", assignment.isSubmitted)
+                    put("marks", assignment.marks)
+                }
+            )
+        }
+        root.put("assignments", assignmentsArray)
 
         return root.toString(2)
     }
@@ -706,12 +899,35 @@ class AttendanceViewModel(
                 }
 
                 // Clear & re-insert inside a single DB transaction before mutating preferences/flows
+                val assignmentsArray = root.optJSONArray("assignments")
+                val assignmentsToRestore: List<Pair<Long, AssignmentEntity>>? = if (assignmentsArray != null) {
+                    buildList {
+                        for (i in 0 until assignmentsArray.length()) {
+                            val obj = assignmentsArray.getJSONObject(i)
+                            val oldSubjectId = obj.optLong("subjectId", -1L)
+                            add(
+                                oldSubjectId to AssignmentEntity(
+                                    subjectId = 0L,
+                                    assignmentNumber = obj.optInt("assignmentNumber", 1).coerceIn(1, 4),
+                                    title = obj.optString("title", ""),
+                                    dueEpochDay = if (obj.has("dueEpochDay") && !obj.isNull("dueEpochDay")) obj.getLong("dueEpochDay") else null,
+                                    isSubmitted = obj.optBoolean("isSubmitted", false),
+                                    marks = if (obj.has("marks") && !obj.isNull("marks")) obj.getDouble("marks") else null
+                                )
+                            )
+                        }
+                    }
+                } else {
+                    null
+                }
+
                 val counts = repository.replaceAllFromBackup(
                     subjects = subjectsToRestore,
                     slots = slotsToRestore.map { it.oldSubjectId to it.slot },
                     mstExams = mstToRestore.map { it.oldSubjectId to it.exam },
                     logs = logsToRestore.map { it.oldSubjectId to it.log },
-                    holidays = holidaysToRestore
+                    holidays = holidaysToRestore,
+                    assignments = assignmentsToRestore
                 )
 
                 if (root.has("semesterNumber")) {
@@ -742,9 +958,40 @@ class AttendanceViewModel(
                 if (root.has("checkInTimeoutMinutes")) {
                     setCheckInTimeoutMinutes(root.optInt("checkInTimeoutMinutes", checkInTimeoutMinutesFlow.value))
                 }
+                if (root.has("classRemindersEnabled")) {
+                    setClassRemindersEnabled(root.optBoolean("classRemindersEnabled", classRemindersEnabledFlow.value))
+                }
+                if (root.has("mstRemindersEnabled")) {
+                    setMstRemindersEnabled(root.optBoolean("mstRemindersEnabled", mstRemindersEnabledFlow.value))
+                }
+                if (root.has("mstReminderTimeMinutes")) {
+                    setMstReminderTimeMinutes(root.optInt("mstReminderTimeMinutes", mstReminderTimeMinutesFlow.value))
+                }
+                if (root.has("labRemindersEnabled")) {
+                    setLabRemindersEnabled(root.optBoolean("labRemindersEnabled", labRemindersEnabledFlow.value))
+                }
+                if (root.has("labReminderTimeMinutes")) {
+                    setLabReminderTimeMinutes(root.optInt("labReminderTimeMinutes", labReminderTimeMinutesFlow.value))
+                }
+                if (root.has("assignmentRemindersEnabled")) {
+                    setAssignmentRemindersEnabled(root.optBoolean("assignmentRemindersEnabled", assignmentRemindersEnabledFlow.value))
+                }
+                if (root.has("assignmentReminderTimeMinutes")) {
+                    setAssignmentReminderTimeMinutes(root.optInt("assignmentReminderTimeMinutes", assignmentReminderTimeMinutesFlow.value))
+                }
+                if (root.has("assignmentLeadDaysFirst") || root.has("assignmentLeadDaysSecond")) {
+                    setAssignmentLeadDays(
+                        root.optInt("assignmentLeadDaysFirst", assignmentLeadDaysFirstFlow.value),
+                        root.optInt("assignmentLeadDaysSecond", assignmentLeadDaysSecondFlow.value)
+                    )
+                }
+                if (root.has("mstMaxMarks")) {
+                    setMstMaxMarks(root.optDouble("mstMaxMarks", mstMaxMarksFlow.value))
+                }
                 snoozedCheckInEpochDay = null
+                onScheduleChanged?.invoke()
 
-                "Restored ${counts.subjects} subject(s), ${counts.slots} slot(s), ${counts.mstExams} MST(s), ${counts.logs} log(s), and ${counts.holidays} holiday(s)."
+                "Restored ${counts.subjects} subject(s), ${counts.slots} slot(s), ${counts.mstExams} MST(s), ${counts.logs} log(s), ${counts.holidays} holiday(s), and ${counts.assignments} assignment(s)."
             }
             onComplete(result)
         }
@@ -754,10 +1001,14 @@ class AttendanceViewModel(
         name: String,
         code: String,
         roomLocation: String,
-        isLab: Boolean
+        isLab: Boolean,
+        colorHex: Long? = null
     ) {
         val trimmedName = name.trim()
         if (trimmedName.isEmpty()) return
+
+        val usedColors = uiState.value.subjects.map { it.subject.colorHex }
+        val resolvedColor = colorHex ?: nextDistinctSubjectColorHex(usedColors)
 
         viewModelScope.launch {
             repository.addSubject(
@@ -766,15 +1017,44 @@ class AttendanceViewModel(
                     code = code.trim(),
                     roomLocation = roomLocation.trim(),
                     targetPercentage = 75.0,
-                    isLab = isLab
+                    isLab = isLab,
+                    colorHex = resolvedColor
                 )
             )
+            onScheduleChanged?.invoke()
+        }
+    }
+
+    fun updateSubjectDetails(
+        subjectId: Long,
+        name: String,
+        code: String,
+        roomLocation: String,
+        colorHex: Long,
+        targetPercentage: Double,
+        isLab: Boolean
+    ) {
+        val trimmedName = name.trim()
+        if (trimmedName.isEmpty()) return
+
+        viewModelScope.launch {
+            repository.updateSubjectDetails(
+                subjectId = subjectId,
+                name = trimmedName,
+                code = code.trim(),
+                roomLocation = roomLocation.trim(),
+                colorHex = colorHex,
+                targetPercentage = targetPercentage.coerceIn(1.0, 100.0),
+                isLab = isLab
+            )
+            onScheduleChanged?.invoke()
         }
     }
 
     fun deleteSubject(subject: SubjectEntity) {
         viewModelScope.launch {
             repository.deleteSubjectCascade(subject)
+            onScheduleChanged?.invoke()
         }
     }
 
@@ -845,6 +1125,7 @@ class AttendanceViewModel(
                     roomLocation = roomLocation.trim()
                 )
             )
+            onScheduleChanged?.invoke()
         }
         return true
     }
@@ -852,6 +1133,7 @@ class AttendanceViewModel(
     fun deleteTimetableSlot(slot: TimetableEntity) {
         viewModelScope.launch {
             repository.deleteTimetableSlot(slot)
+            onScheduleChanged?.invoke()
         }
     }
 
@@ -890,6 +1172,7 @@ class AttendanceViewModel(
                     durationMinutes = duration
                 )
             )
+            onScheduleChanged?.invoke()
         }
         return true
     }
@@ -897,12 +1180,13 @@ class AttendanceViewModel(
     class Factory(
         private val repository: AttendanceRepository,
         private val holidayDao: HolidayDao,
-        private val preferences: AppPreferences
+        private val preferences: AppPreferences,
+        private val onScheduleChanged: (() -> Unit)? = null
     ) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T {
             if (modelClass.isAssignableFrom(AttendanceViewModel::class.java)) {
-                return AttendanceViewModel(repository, holidayDao, preferences) as T
+                return AttendanceViewModel(repository, holidayDao, preferences, onScheduleChanged) as T
             }
             throw IllegalArgumentException("Unknown ViewModel class")
         }

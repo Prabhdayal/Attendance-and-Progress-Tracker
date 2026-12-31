@@ -2,6 +2,7 @@ package com.prabh.attendance_and_progress_tracker
 
 import android.Manifest
 import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -28,6 +29,8 @@ import androidx.navigation.compose.rememberNavController
 import com.prabh.attendance_and_progress_tracker.data.local.AppPreferences
 import com.prabh.attendance_and_progress_tracker.data.local.AttendanceDatabase
 import com.prabh.attendance_and_progress_tracker.data.repository.AttendanceRepository
+import com.prabh.attendance_and_progress_tracker.reminders.NotificationHelper
+import com.prabh.attendance_and_progress_tracker.reminders.ReminderScheduler
 import com.prabh.attendance_and_progress_tracker.ui.screens.CalendarScreen
 import com.prabh.attendance_and_progress_tracker.ui.screens.DashboardScreen
 import com.prabh.attendance_and_progress_tracker.ui.screens.ScheduleAndMstScreen
@@ -45,12 +48,17 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
 
+        NotificationHelper.ensureChannels(applicationContext)
+        ReminderScheduler.scheduleAllAsync(applicationContext)
+
         val database = AttendanceDatabase.getInstance(applicationContext)
         val holidayDao = database.holidayDao()
+        val assignmentDao = database.assignmentDao()
         val repository = AttendanceRepository(
             dao = database.attendanceDao(),
             database = database,
-            holidayDao = holidayDao
+            holidayDao = holidayDao,
+            assignmentDao = assignmentDao
         )
 
         val appPreferences = AppPreferences(applicationContext)
@@ -58,8 +66,33 @@ class MainActivity : ComponentActivity() {
         setContent {
             val context = LocalContext.current
             val viewModel: AttendanceViewModel = viewModel(
-                factory = AttendanceViewModel.Factory(repository, holidayDao, appPreferences)
+                factory = AttendanceViewModel.Factory(
+                    repository = repository,
+                    holidayDao = holidayDao,
+                    preferences = appPreferences,
+                    onScheduleChanged = { ReminderScheduler.scheduleAllAsync(applicationContext) }
+                )
             )
+
+            val notificationPermissionLauncher = rememberLauncherForActivityResult(
+                contract = ActivityResultContracts.RequestPermission()
+            ) { granted ->
+                if (granted) {
+                    ReminderScheduler.scheduleAllAsync(applicationContext)
+                }
+            }
+
+            LaunchedEffect(Unit) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    val hasNotifPerm = ContextCompat.checkSelfPermission(
+                        context,
+                        Manifest.permission.POST_NOTIFICATIONS
+                    ) == PackageManager.PERMISSION_GRANTED
+                    if (!hasNotifPerm) {
+                        notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                    }
+                }
+            }
 
             val coroutineScope = rememberCoroutineScope()
             var deviceHolidayEpochDays by remember { mutableStateOf<Set<Long>>(emptySet()) }

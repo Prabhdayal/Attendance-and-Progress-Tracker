@@ -1,7 +1,15 @@
 package com.prabh.attendance_and_progress_tracker.ui.screens
 
+import android.app.AlarmManager
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Build
+import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -78,7 +86,10 @@ import java.time.LocalDate
 private enum class ActiveTimePickerTarget {
     LUNCH_START,
     LUNCH_END,
-    CHECK_IN_TIME
+    CHECK_IN_TIME,
+    MST_REMINDER_TIME,
+    LAB_REMINDER_TIME,
+    ASSIGNMENT_REMINDER_TIME
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -99,6 +110,16 @@ fun ScheduleAndMstScreen(
     val checkInEnabled by viewModel.checkInEnabled.collectAsState()
     val checkInTimeMins by viewModel.checkInTimeMinutes.collectAsState()
     val checkInTimeoutMins by viewModel.checkInTimeoutMinutes.collectAsState()
+    val classRemindersEnabled by viewModel.classRemindersEnabled.collectAsState()
+    val mstRemindersEnabled by viewModel.mstRemindersEnabled.collectAsState()
+    val mstReminderTimeMins by viewModel.mstReminderTimeMinutes.collectAsState()
+    val labRemindersEnabled by viewModel.labRemindersEnabled.collectAsState()
+    val labReminderTimeMins by viewModel.labReminderTimeMinutes.collectAsState()
+    val assignmentRemindersEnabled by viewModel.assignmentRemindersEnabled.collectAsState()
+    val assignmentReminderTimeMins by viewModel.assignmentReminderTimeMinutes.collectAsState()
+    val assignmentLeadFirst by viewModel.assignmentLeadDaysFirst.collectAsState()
+    val assignmentLeadSecond by viewModel.assignmentLeadDaysSecond.collectAsState()
+    val mstMaxMarks by viewModel.mstMaxMarks.collectAsState()
 
     val defaultMstTimeSlot = remember(lunchWindow, use12Hour) {
         formatLunchWindow(lunchWindow.first, lunchWindow.second, use12Hour)
@@ -536,6 +557,199 @@ fun ScheduleAndMstScreen(
                 }
             }
 
+            // --- Smart Reminders & Permissions Card (#5, #6, #11, #15, #16, #20) ---
+            item {
+                val hasNotifPerm = Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+                    ContextCompat.checkSelfPermission(context, android.Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+                val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+                val canExactAlarm = Build.VERSION.SDK_INT < Build.VERSION_CODES.S || alarmManager.canScheduleExactAlarms()
+
+                var leadFirstInput by remember(assignmentLeadFirst) { mutableStateOf(assignmentLeadFirst.toString()) }
+                var leadSecondInput by remember(assignmentLeadSecond) { mutableStateOf(assignmentLeadSecond.toString()) }
+                var mstMaxInput by remember(mstMaxMarks) { mutableStateOf(mstMaxMarks.toInt().toString()) }
+
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(16.dp),
+                    colors = CardDefaults.cardColors(containerColor = SurfaceDark)
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Text(
+                            text = "Smart Reminders & Alerts",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = TextPrimaryDark
+                        )
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "Notifications: ${if (hasNotifPerm) "Allowed" else "Denied"} • Exact alarms: ${if (canExactAlarm) "Ready" else "Fallback"}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (hasNotifPerm && canExactAlarm) SafeGreen else WarningAmber,
+                                modifier = Modifier.weight(1f)
+                            )
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !canExactAlarm) {
+                                TextButton(
+                                    onClick = {
+                                        runCatching {
+                                            context.startActivity(
+                                                Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM).apply {
+                                                    data = Uri.parse("package:${context.packageName}")
+                                                }
+                                            )
+                                        }
+                                    }
+                                ) { Text("Allow") }
+                            }
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("Class Popups (-5m / +30m silent)", color = TextPrimaryDark, style = MaterialTheme.typography.bodyMedium)
+                                Text("Auto-skipped on weekends, holidays & MST days", color = TextSecondaryDark, style = MaterialTheme.typography.labelSmall)
+                            }
+                            Switch(
+                                checked = classRemindersEnabled,
+                                onCheckedChange = { viewModel.setClassRemindersEnabled(it) }
+                            )
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("MST Eve Reminder", color = TextPrimaryDark, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+                            Switch(
+                                checked = mstRemindersEnabled,
+                                onCheckedChange = { viewModel.setMstRemindersEnabled(it) }
+                            )
+                        }
+                        if (mstRemindersEnabled) {
+                            TimeSelectorField(
+                                label = "MST Eve Time",
+                                value = formatSingleTime12Hour(mstReminderTimeMins, use12Hour),
+                                onClick = { activePickerTarget = ActiveTimePickerTarget.MST_REMINDER_TIME }
+                            )
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("Lab Eve Practical File Reminder", color = TextPrimaryDark, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+                            Switch(
+                                checked = labRemindersEnabled,
+                                onCheckedChange = { viewModel.setLabRemindersEnabled(it) }
+                            )
+                        }
+                        if (labRemindersEnabled) {
+                            TimeSelectorField(
+                                label = "Lab Eve Time",
+                                value = formatSingleTime12Hour(labReminderTimeMins, use12Hour),
+                                onClick = { activePickerTarget = ActiveTimePickerTarget.LAB_REMINDER_TIME }
+                            )
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("Assignment Deadline Reminders", color = TextPrimaryDark, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+                            Switch(
+                                checked = assignmentRemindersEnabled,
+                                onCheckedChange = { viewModel.setAssignmentRemindersEnabled(it) }
+                            )
+                        }
+                        if (assignmentRemindersEnabled) {
+                            TimeSelectorField(
+                                label = "Assignment Reminder Time",
+                                value = formatSingleTime12Hour(assignmentReminderTimeMins, use12Hour),
+                                onClick = { activePickerTarget = ActiveTimePickerTarget.ASSIGNMENT_REMINDER_TIME }
+                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                OutlinedTextField(
+                                    value = leadFirstInput,
+                                    onValueChange = { raw -> leadFirstInput = raw.filter(Char::isDigit).take(2) },
+                                    label = { Text("1st Lead (days)") },
+                                    singleLine = true,
+                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                    modifier = Modifier.weight(1f)
+                                )
+                                OutlinedTextField(
+                                    value = leadSecondInput,
+                                    onValueChange = { raw -> leadSecondInput = raw.filter(Char::isDigit).take(2) },
+                                    label = { Text("2nd Lead (days)") },
+                                    singleLine = true,
+                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                            Button(
+                                onClick = {
+                                    val first = leadFirstInput.toIntOrNull()?.coerceIn(1, 30) ?: 3
+                                    val second = leadSecondInput.toIntOrNull()?.coerceIn(1, 30) ?: 1
+                                    viewModel.setAssignmentLeadDays(first, second)
+                                    onShowMessage("Saved assignment lead days ($first & $second days before).")
+                                },
+                                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                            ) {
+                                Text("Save Assignment Reminder Days")
+                            }
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            OutlinedTextField(
+                                value = mstMaxInput,
+                                onValueChange = { raw -> mstMaxInput = raw.filter(Char::isDigit).take(3) },
+                                label = { Text("MST Max Marks") },
+                                singleLine = true,
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                modifier = Modifier.weight(1f)
+                            )
+                            Button(
+                                onClick = {
+                                    val parsed = mstMaxInput.toDoubleOrNull()?.coerceIn(1.0, 200.0) ?: 20.0
+                                    viewModel.setMstMaxMarks(parsed)
+                                    onShowMessage("Updated MST max marks to ${parsed.toInt()}.")
+                                },
+                                modifier = Modifier.heightIn(min = 48.dp)
+                            ) { Text("Save") }
+                        }
+
+                        OutlinedButton(
+                            onClick = {
+                                viewModel.assignUniqueColorsToSubjects()
+                                onShowMessage("Assigned unique colors to all subjects.")
+                            },
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                        ) {
+                            Text("Re-assign Unique Subject Dot Colors")
+                        }
+                    }
+                }
+            }
+
             // --- MST Exam Scheduler ---
             item {
                 Card(
@@ -764,11 +978,17 @@ fun ScheduleAndMstScreen(
             ActiveTimePickerTarget.LUNCH_START -> pendingLunchStart
             ActiveTimePickerTarget.LUNCH_END -> pendingLunchEnd
             ActiveTimePickerTarget.CHECK_IN_TIME -> pendingCheckInTime
+            ActiveTimePickerTarget.MST_REMINDER_TIME -> mstReminderTimeMins
+            ActiveTimePickerTarget.LAB_REMINDER_TIME -> labReminderTimeMins
+            ActiveTimePickerTarget.ASSIGNMENT_REMINDER_TIME -> assignmentReminderTimeMins
         }
         val title = when (target) {
             ActiveTimePickerTarget.LUNCH_START -> "Select Lunch Start"
             ActiveTimePickerTarget.LUNCH_END -> "Select Lunch End"
             ActiveTimePickerTarget.CHECK_IN_TIME -> "Select Check-In Time"
+            ActiveTimePickerTarget.MST_REMINDER_TIME -> "Select MST Eve Time"
+            ActiveTimePickerTarget.LAB_REMINDER_TIME -> "Select Lab Eve Time"
+            ActiveTimePickerTarget.ASSIGNMENT_REMINDER_TIME -> "Select Assignment Reminder Time"
         }
         val pickerState = rememberTimePickerState(
             initialHour = initialMinutes / 60,
@@ -788,6 +1008,9 @@ fun ScheduleAndMstScreen(
                             ActiveTimePickerTarget.LUNCH_START -> pendingLunchStart = picked
                             ActiveTimePickerTarget.LUNCH_END -> pendingLunchEnd = picked
                             ActiveTimePickerTarget.CHECK_IN_TIME -> pendingCheckInTime = picked
+                            ActiveTimePickerTarget.MST_REMINDER_TIME -> viewModel.setMstReminderTimeMinutes(picked)
+                            ActiveTimePickerTarget.LAB_REMINDER_TIME -> viewModel.setLabReminderTimeMinutes(picked)
+                            ActiveTimePickerTarget.ASSIGNMENT_REMINDER_TIME -> viewModel.setAssignmentReminderTimeMinutes(picked)
                         }
                         lunchErrorText = null
                         checkInErrorText = null

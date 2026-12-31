@@ -4,8 +4,10 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
@@ -15,6 +17,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -24,26 +27,29 @@ import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import com.prabh.attendance_and_progress_tracker.ui.theme.SubjectColorPalette
 import com.prabh.attendance_and_progress_tracker.ui.theme.SurfaceDark
 import com.prabh.attendance_and_progress_tracker.ui.theme.TextPrimaryDark
 import com.prabh.attendance_and_progress_tracker.ui.theme.TextSecondaryDark
 
 @Composable
 fun AddSubjectDialog(
+    suggestedColorHex: Long = SubjectColorPalette.first(),
     onDismiss: () -> Unit,
-    onConfirm: (name: String, code: String, isLab: Boolean, roomLocation: String) -> Unit
+    onConfirm: (name: String, code: String, isLab: Boolean, roomLocation: String, colorHex: Long) -> Unit
 ) {
     val keyboardController = LocalSoftwareKeyboardController.current
     var name by remember { mutableStateOf("") }
     var code by remember { mutableStateOf("") }
     var room by remember { mutableStateOf("") }
     var isLab by remember { mutableStateOf(false) }
+    var selectedColorHex by remember(suggestedColorHex) { mutableLongStateOf(suggestedColorHex) }
 
     val submitSubject = {
         val trimmedName = name.trim()
         if (trimmedName.isNotEmpty()) {
             keyboardController?.hide()
-            onConfirm(trimmedName, code.trim(), isLab, room.trim())
+            onConfirm(trimmedName, code.trim(), isLab, room.trim(), selectedColorHex)
             onDismiss()
         }
     }
@@ -59,7 +65,10 @@ fun AddSubjectDialog(
             )
         },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
                 OutlinedTextField(
                     value = name,
                     onValueChange = { name = it },
@@ -95,6 +104,16 @@ fun AddSubjectDialog(
                         onDone = { submitSubject() }
                     ),
                     modifier = Modifier.fillMaxWidth()
+                )
+
+                Text(
+                    text = "Subject Dot Color",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = TextSecondaryDark
+                )
+                SubjectColorPicker(
+                    selectedColorHex = selectedColorHex,
+                    onSelectColor = { selectedColorHex = it }
                 )
 
                 Row(

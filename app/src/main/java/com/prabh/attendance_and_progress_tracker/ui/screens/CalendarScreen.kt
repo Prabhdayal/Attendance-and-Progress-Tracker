@@ -262,9 +262,9 @@ fun CalendarScreen(
                                                 fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
                                                 color = if (isWeekend) DangerRed else TextPrimaryDark
                                             )
-                                            if (subjectColors.size > 1) {
+                                            if (subjectColors.isNotEmpty()) {
                                                 Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                                                    subjectColors.take(3).forEach { hex ->
+                                                    subjectColors.take(4).forEach { hex ->
                                                         Box(
                                                             modifier = Modifier
                                                                 .size(4.dp)
