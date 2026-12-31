@@ -11,6 +11,9 @@ interface HolidayDao {
     @Query("SELECT * FROM holidays ORDER BY epochDay ASC")
     fun observeAll(): Flow<List<HolidayEntity>>
 
+    @Query("SELECT * FROM holidays ORDER BY epochDay ASC")
+    suspend fun getAll(): List<HolidayEntity>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(holiday: HolidayEntity)
 

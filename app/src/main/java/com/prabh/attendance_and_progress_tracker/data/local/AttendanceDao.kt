@@ -13,8 +13,33 @@ interface AttendanceDao {
     @Query("SELECT * FROM subjects ORDER BY name ASC")
     fun observeAllSubjects(): Flow<List<SubjectEntity>>
 
+    @Query("SELECT * FROM subjects ORDER BY id ASC")
+    suspend fun getAllSubjects(): List<SubjectEntity>
+
     @Insert(onConflict = OnConflictStrategy.ABORT)
     suspend fun insertSubject(subject: SubjectEntity): Long
+
+    @Query(
+        """
+            UPDATE subjects
+            SET name = :name,
+                code = :code,
+                roomLocation = :roomLocation,
+                colorHex = :colorHex,
+                targetPercentage = :targetPercentage,
+                isLab = :isLab
+            WHERE id = :subjectId
+        """
+    )
+    suspend fun updateSubjectDetails(
+        subjectId: Long,
+        name: String,
+        code: String,
+        roomLocation: String,
+        colorHex: Long,
+        targetPercentage: Double,
+        isLab: Boolean
+    )
 
     @Query(
         """
@@ -43,6 +68,9 @@ interface AttendanceDao {
     @Query("SELECT * FROM attendance_logs ORDER BY epochDay DESC, id DESC")
     fun observeAllLogs(): Flow<List<AttendanceLogEntity>>
 
+    @Query("SELECT * FROM attendance_logs ORDER BY epochDay DESC, id DESC")
+    suspend fun getAllLogs(): List<AttendanceLogEntity>
+
     @Query("SELECT * FROM attendance_logs WHERE subjectId = :subjectId AND epochDay = :epochDay LIMIT 1")
     suspend fun getAttendanceLog(subjectId: Long, epochDay: Long): AttendanceLogEntity?
 
@@ -59,12 +87,18 @@ interface AttendanceDao {
     @Query("SELECT * FROM timetable ORDER BY dayOfWeek ASC, startMinutesOfDay ASC")
     fun observeAllSlots(): Flow<List<TimetableEntity>>
 
+    @Query("SELECT * FROM timetable ORDER BY dayOfWeek ASC, startMinutesOfDay ASC")
+    suspend fun getAllSlots(): List<TimetableEntity>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertTimetableSlot(slot: TimetableEntity): Long
 
     // --- MST Exams ---
     @Query("SELECT * FROM mst_exams ORDER BY examEpochDay ASC")
     fun observeAllMstExams(): Flow<List<MstExamEntity>>
+
+    @Query("SELECT * FROM mst_exams ORDER BY examEpochDay ASC")
+    suspend fun getAllMstExams(): List<MstExamEntity>
 
     @Query("SELECT * FROM mst_exams WHERE examEpochDay = :epochDay")
     suspend fun getExamsOnDate(epochDay: Long): List<MstExamEntity>

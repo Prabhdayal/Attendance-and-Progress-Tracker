@@ -8,6 +8,7 @@ import androidx.room.TypeConverter
 import androidx.room.TypeConverters
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
+import com.prabh.attendance_and_progress_tracker.ui.theme.SubjectColorPalette
 
 class AttendanceConverters {
     @TypeConverter
@@ -27,15 +28,17 @@ class AttendanceConverters {
         AttendanceLogEntity::class,
         TimetableEntity::class,
         MstExamEntity::class,
-        HolidayEntity::class
+        HolidayEntity::class,
+        AssignmentEntity::class
     ],
-    version = 7,
+    version = 8,
     exportSchema = true
 )
 @TypeConverters(AttendanceConverters::class)
 abstract class AttendanceDatabase : RoomDatabase() {
     abstract fun attendanceDao(): AttendanceDao
     abstract fun holidayDao(): HolidayDao
+    abstract fun assignmentDao(): AssignmentDao
 
     companion object {
         @Volatile
@@ -54,7 +57,8 @@ abstract class AttendanceDatabase : RoomDatabase() {
                         MIGRATION_3_4,
                         MIGRATION_4_5,
                         MIGRATION_5_6,
-                        MIGRATION_6_7
+                        MIGRATION_6_7,
+                        MIGRATION_7_8
                     )
                     .build().also { INSTANCE = it }
             }
@@ -105,6 +109,7 @@ abstract class AttendanceDatabase : RoomDatabase() {
                 )
             }
         }
+
         val MIGRATION_6_7 = object : Migration(6, 7) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL(
@@ -125,6 +130,55 @@ abstract class AttendanceDatabase : RoomDatabase() {
                         ON attendance_logs(subjectId, epochDay)
                     """.trimIndent()
                 )
+            }
+        }
+
+        val MIGRATION_7_8 = object : Migration(7, 8) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS assignments (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        subjectId INTEGER NOT NULL,
+                        assignmentNumber INTEGER NOT NULL,
+                        title TEXT NOT NULL,
+                        dueEpochDay INTEGER,
+                        isSubmitted INTEGER NOT NULL,
+                        marks REAL,
+                        FOREIGN KEY(subjectId) REFERENCES subjects(id) ON UPDATE NO ACTION ON DELETE CASCADE
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    """
+                    CREATE UNIQUE INDEX IF NOT EXISTS index_assignments_subjectId_assignmentNumber
+                        ON assignments(subjectId, assignmentNumber)
+                    """.trimIndent()
+                )
+
+                // Assign distinct colors to existing subjects that are all stuck on the default blue
+                val defaultBlue = 0xFF4F8EF7L
+                val existingIds = mutableListOf<Long>()
+                var allDefaultBlue = true
+                db.query("SELECT id, colorHex FROM subjects ORDER BY id ASC").use { cursor ->
+                    while (cursor.moveToNext()) {
+                        val id = cursor.getLong(0)
+                        val color = cursor.getLong(1)
+                        existingIds.add(id)
+                        if (color != defaultBlue) {
+                            allDefaultBlue = false
+                        }
+                    }
+                }
+                if (allDefaultBlue && existingIds.size > 1) {
+                    existingIds.forEachIndexed { index, id ->
+                        val color = SubjectColorPalette[index % SubjectColorPalette.size]
+                        db.execSQL(
+                            "UPDATE subjects SET colorHex = ? WHERE id = ?",
+                            arrayOf(color, id)
+                        )
+                    }
+                }
             }
         }
     }

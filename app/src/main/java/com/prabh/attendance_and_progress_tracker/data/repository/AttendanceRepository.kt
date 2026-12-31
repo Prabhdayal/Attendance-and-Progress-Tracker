@@ -1,6 +1,8 @@
 package com.prabh.attendance_and_progress_tracker.data.repository
 
 import androidx.room.withTransaction
+import com.prabh.attendance_and_progress_tracker.data.local.AssignmentDao
+import com.prabh.attendance_and_progress_tracker.data.local.AssignmentEntity
 import com.prabh.attendance_and_progress_tracker.data.local.AttendanceDao
 import com.prabh.attendance_and_progress_tracker.data.local.AttendanceDatabase
 import com.prabh.attendance_and_progress_tracker.data.local.AttendanceLogEntity
@@ -17,21 +19,42 @@ data class RestoreCounts(
     val slots: Int,
     val mstExams: Int,
     val logs: Int,
-    val holidays: Int
+    val holidays: Int,
+    val assignments: Int = 0
 )
 
 class AttendanceRepository(
     private val dao: AttendanceDao,
     private val database: AttendanceDatabase,
-    private val holidayDao: HolidayDao
+    private val holidayDao: HolidayDao,
+    private val assignmentDao: AssignmentDao
 ) {
 
     fun observeSubjects(): Flow<List<SubjectEntity>> = dao.observeAllSubjects()
     fun observeAllLogs(): Flow<List<AttendanceLogEntity>> = dao.observeAllLogs()
     fun observeAllSlots(): Flow<List<TimetableEntity>> = dao.observeAllSlots()
     fun observeMstExams(): Flow<List<MstExamEntity>> = dao.observeAllMstExams()
+    fun observeAllAssignments(): Flow<List<AssignmentEntity>> = assignmentDao.observeAll()
 
     suspend fun addSubject(subject: SubjectEntity): Long = dao.insertSubject(subject)
+
+    suspend fun updateSubjectDetails(
+        subjectId: Long,
+        name: String,
+        code: String,
+        roomLocation: String,
+        colorHex: Long,
+        targetPercentage: Double,
+        isLab: Boolean
+    ) = dao.updateSubjectDetails(
+        subjectId = subjectId,
+        name = name,
+        code = code,
+        roomLocation = roomLocation,
+        colorHex = colorHex,
+        targetPercentage = targetPercentage,
+        isLab = isLab
+    )
 
     suspend fun updateMarks(
         subjectId: Long,
@@ -49,6 +72,9 @@ class AttendanceRepository(
         assignment = assignment
     )
 
+    suspend fun upsertAssignment(assignment: AssignmentEntity): Long =
+        assignmentDao.upsert(assignment)
+
     suspend fun recordAttendance(
         subjectId: Long,
         epochDay: Long,
@@ -56,7 +82,7 @@ class AttendanceRepository(
         isLocked: Boolean = true,
         isMstBenefit: Boolean = false,
         note: String = ""
-    ):Boolean {
+    ): Boolean {
         if (dao.getAttendanceLog(subjectId, epochDay) != null) return false
         val insertedId = dao.insertAttendanceLog(
             AttendanceLogEntity(
@@ -95,6 +121,7 @@ class AttendanceRepository(
     }
 
     suspend fun deleteSubjectCascade(subject: SubjectEntity) = database.withTransaction {
+        assignmentDao.deleteForSubject(subjectId = subject.id)
         dao.deleteLogsForSubject(subjectId = subject.id)
         dao.deleteSlotsForSubject(subjectId = subject.id)
         dao.deleteMstExamsForSubject(subjectId = subject.id)
@@ -106,9 +133,11 @@ class AttendanceRepository(
         slots: List<Pair<Long, TimetableEntity>>,
         mstExams: List<Pair<Long, MstExamEntity>>,
         logs: List<Pair<Long, AttendanceLogEntity>>,
-        holidays: List<HolidayEntity>?
+        holidays: List<HolidayEntity>?,
+        assignments: List<Pair<Long, AssignmentEntity>>? = null
     ): RestoreCounts = database.withTransaction {
         // FK-safe order: child tables first, then subjects
+        assignmentDao.deleteAll()
         dao.deleteAllLogs()
         dao.deleteAllMstExams()
         dao.deleteAllTimetableSlots()
@@ -144,6 +173,20 @@ class AttendanceRepository(
             .distinctBy { it.subjectId to it.epochDay }
         if (mappedLogs.isNotEmpty()) dao.insertAttendanceLogs(mappedLogs)
 
+        var restoredAssignments = 0
+        if (assignments != null) {
+            val mappedAssignments = assignments
+                .mapNotNull { (oldSubjectId, a) ->
+                    val mappedId = idMap[oldSubjectId] ?: return@mapNotNull null
+                    a.copy(id = 0L, subjectId = mappedId)
+                }
+                .distinctBy { it.subjectId to it.assignmentNumber }
+            if (mappedAssignments.isNotEmpty()) {
+                assignmentDao.upsertAll(mappedAssignments)
+                restoredAssignments = mappedAssignments.size
+            }
+        }
+
         var restoredHolidays = 0
         if (holidays != null) {
             holidayDao.deleteAll()
@@ -159,7 +202,8 @@ class AttendanceRepository(
             slots = mappedSlots.size,
             mstExams = mappedExams.size,
             logs = mappedLogs.size,
-            holidays = restoredHolidays
+            holidays = restoredHolidays,
+            assignments = restoredAssignments
         )
     }
 }
