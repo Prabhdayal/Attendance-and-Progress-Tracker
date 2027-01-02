@@ -24,21 +24,32 @@ object AttendanceCalculator {
         logs: List<AttendanceLogEntity>,
         targetPercentage: Double = 75.0,
         semesterType: SemesterType = SemesterType.ODD,
-        applyMstBenefits: Boolean = true
+        applyMstBenefits: Boolean = true,
+        classWeight: Int = 1
     ): AttendanceSummary {
+        val weight = classWeight.coerceAtLeast(1)
         val validLogs = logs.filter { it.status != AttendanceStatus.CANCELLED }
-        val loggedPresent = validLogs.count { it.status == AttendanceStatus.PRESENT || it.isMstBenefit }
+        val loggedPresent = validLogs.count { it.status == AttendanceStatus.PRESENT || it.isMstBenefit } * weight
         val loggedConducted = validLogs.count {
             it.status == AttendanceStatus.PRESENT ||
-                    it.status == AttendanceStatus.ABSENT ||
-                    it.isMstBenefit
-        }
+                it.status == AttendanceStatus.ABSENT ||
+                it.isMstBenefit
+        } * weight
 
         val benefitCredits = if (applyMstBenefits) semesterType.mstBenefitPerSubject else 0
-        val totalPresent = loggedPresent + benefitCredits
-        val totalConducted = loggedConducted + benefitCredits
+        return summarizeCounts(
+            attended = loggedPresent + benefitCredits,
+            conducted = loggedConducted + benefitCredits,
+            targetPercentage = targetPercentage
+        )
+    }
 
-        if (totalConducted == 0) {
+    fun summarizeCounts(
+        attended: Int,
+        conducted: Int,
+        targetPercentage: Double = 75.0
+    ): AttendanceSummary {
+        if (conducted == 0) {
             return AttendanceSummary(
                 attendedClasses = 0,
                 conductedClasses = 0,
@@ -48,31 +59,27 @@ object AttendanceCalculator {
             )
         }
 
-        val currentPercent = (totalPresent.toDouble() / totalConducted.toDouble()) * 100.0
+        val currentPercent = (attended.toDouble() / conducted.toDouble()) * 100.0
         val targetFraction = (targetPercentage / 100.0).coerceIn(0.0, 0.9999)
 
-        // Safe bunks: totalPresent / (totalConducted + b) >= targetFraction
-        // => b <= (totalPresent / targetFraction) - totalConducted
-        val safeBunks = if (currentPercent >= targetPercentage) {
-            floor((totalPresent.toDouble() / targetFraction) - totalConducted.toDouble())
+        val safeBunks = if (currentPercent >= targetPercentage && targetFraction > 0.0) {
+            floor((attended.toDouble() / targetFraction) - conducted.toDouble())
                 .toInt()
                 .coerceAtLeast(0)
         } else {
             0
         }
 
-        // Classes needed to recover: (totalPresent + x) / (totalConducted + x) >= targetFraction
-        // => x >= (targetFraction * totalConducted - totalPresent) / (1.0 - targetFraction)
         val classesNeeded = if (currentPercent < targetPercentage) {
-            val rawNeeded = ((targetFraction * totalConducted) - totalPresent) / (1.0 - targetFraction)
+            val rawNeeded = ((targetFraction * conducted) - attended) / (1.0 - targetFraction)
             ceil(rawNeeded).toInt().coerceAtLeast(1)
         } else {
             0
         }
 
         return AttendanceSummary(
-            attendedClasses = totalPresent,
-            conductedClasses = totalConducted,
+            attendedClasses = attended,
+            conductedClasses = conducted,
             percentage = currentPercent,
             safeBunkClasses = safeBunks,
             classesNeededToTarget = classesNeeded

@@ -149,7 +149,7 @@ class ReminderPopupActivity : ComponentActivity() {
                                             onClick = { saveStatus(AttendanceStatus.CANCELLED) },
                                             border = BorderStroke(1.dp, WarningAmber),
                                             modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)
-                                        ) { Text("Lecture Cancelled", color = WarningAmber, fontWeight = FontWeight.SemiBold) }
+                                        ) { Text("No class", color = WarningAmber, fontWeight = FontWeight.SemiBold) }
                                     }
 
                                     ReminderContract.MODE_CHECK_IN -> {

@@ -97,6 +97,10 @@ class AttendanceRepository(
         return insertedId != -1L
     }
 
+    suspend fun deleteAttendanceLog(subjectId: Long, epochDay: Long) {
+        dao.deleteAttendanceLog(subjectId, epochDay)
+    }
+
     suspend fun addTimetableSlot(slot: TimetableEntity): Long = dao.insertTimetableSlot(slot)
     suspend fun addMstExam(exam: MstExamEntity): Long = dao.insertMstExam(exam)
     suspend fun updateMstExam(exam: MstExamEntity) {

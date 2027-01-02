@@ -251,7 +251,7 @@ object NotificationHelper {
             .setFullScreenIntent(fullScreenPi, true)
             .addAction(0, "Present", actionPi(ReminderContract.ACTION_MARK_PRESENT, 1))
             .addAction(0, "Absent", actionPi(ReminderContract.ACTION_MARK_ABSENT, 2))
-            .addAction(0, "Cancel", actionPi(ReminderContract.ACTION_MARK_CANCELLED, 3))
+            .addAction(0, "No class", actionPi(ReminderContract.ACTION_MARK_CANCELLED, 3))
             .build()
 
         val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager

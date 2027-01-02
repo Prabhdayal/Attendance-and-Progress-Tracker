@@ -105,6 +105,15 @@ class AppPreferences(context: Context) {
     fun getMstMaxMarks(): Double = prefs.getFloat(KEY_MST_MAX_MARKS, DEFAULT_MST_MAX_MARKS.toFloat()).toDouble().coerceAtLeast(1.0)
     fun setMstMaxMarks(maxMarks: Double) = prefs.edit().putFloat(KEY_MST_MAX_MARKS, maxMarks.coerceIn(1.0, 200.0).toFloat()).apply()
 
+    fun getThemeMode(): String = prefs.getString(KEY_THEME_MODE, THEME_DARK) ?: THEME_DARK
+    fun setThemeMode(mode: String) {
+        val normalized = when (mode) {
+            THEME_LIGHT, THEME_SYSTEM -> mode
+            else -> THEME_DARK
+        }
+        prefs.edit().putString(KEY_THEME_MODE, normalized).apply()
+    }
+
     companion object {
         private const val PREFS_NAME = "attendance_tracker_prefs"
         private const val KEY_SEMESTER_NUMBER = "semester_number"
@@ -125,6 +134,11 @@ class AppPreferences(context: Context) {
         private const val KEY_ASSIGNMENT_LEAD_DAYS_FIRST = "assignment_lead_days_first"
         private const val KEY_ASSIGNMENT_LEAD_DAYS_SECOND = "assignment_lead_days_second"
         private const val KEY_MST_MAX_MARKS = "mst_max_marks"
+        private const val KEY_THEME_MODE = "theme_mode"
+
+        const val THEME_DARK = "dark"
+        const val THEME_LIGHT = "light"
+        const val THEME_SYSTEM = "system"
 
         private const val DEFAULT_SEMESTER_NUMBER = 5 // Odd -> +4 by default
         private const val MAX_START_MINUTES = 1438

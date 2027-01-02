@@ -127,6 +127,49 @@ class AttendanceCalculatorTest {
     }
 
     @Test
+    fun testCalculateAttendance_labCountsAsTwoClassesPerEntry() {
+        val logs = listOf(
+            AttendanceLogEntity(subjectId = 1, epochDay = 1, status = AttendanceStatus.PRESENT),
+            AttendanceLogEntity(subjectId = 1, epochDay = 2, status = AttendanceStatus.ABSENT),
+            AttendanceLogEntity(subjectId = 1, epochDay = 3, status = AttendanceStatus.CANCELLED)
+        )
+        val rawLab = AttendanceCalculator.calculateAttendance(
+            logs = logs,
+            targetPercentage = 75.0,
+            semesterType = SemesterType.ODD,
+            applyMstBenefits = false,
+            classWeight = 2
+        )
+        assertEquals(2, rawLab.attendedClasses)
+        assertEquals(4, rawLab.conductedClasses)
+        assertEquals(50.0, rawLab.percentage, 0.001)
+
+        val bonusLab = AttendanceCalculator.calculateAttendance(
+            logs = logs,
+            targetPercentage = 75.0,
+            semesterType = SemesterType.ODD,
+            applyMstBenefits = true,
+            classWeight = 2
+        )
+        assertEquals(6, bonusLab.attendedClasses)  // 2 + 4 MST benefit
+        assertEquals(8, bonusLab.conductedClasses) // 4 + 4 MST benefit
+        assertEquals(75.0, bonusLab.percentage, 0.001)
+    }
+
+    @Test
+    fun testSummarizeCounts_overallSafeBunkAndRecovery() {
+        val safe = AttendanceCalculator.summarizeCounts(attended = 16, conducted = 20, targetPercentage = 75.0)
+        assertEquals(80.0, safe.percentage, 0.001)
+        assertEquals(1, safe.safeBunkClasses)
+        assertEquals(0, safe.classesNeededToTarget)
+
+        val behind = AttendanceCalculator.summarizeCounts(attended = 10, conducted = 20, targetPercentage = 75.0)
+        assertEquals(50.0, behind.percentage, 0.001)
+        assertEquals(0, behind.safeBunkClasses)
+        assertEquals(20, behind.classesNeededToTarget) // (10+20)/(20+20) = 30/40 = 75%
+    }
+
+    @Test
     fun testCalculateAttendance_hundredPercentTargetDoesNotProduceNaNOrInfinity() {
         val logs = listOf(
             AttendanceLogEntity(subjectId = 1, epochDay = 1, status = AttendanceStatus.PRESENT),

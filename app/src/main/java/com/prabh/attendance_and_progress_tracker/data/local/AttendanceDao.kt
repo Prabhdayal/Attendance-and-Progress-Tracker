@@ -74,6 +74,9 @@ interface AttendanceDao {
     @Query("SELECT * FROM attendance_logs WHERE subjectId = :subjectId AND epochDay = :epochDay LIMIT 1")
     suspend fun getAttendanceLog(subjectId: Long, epochDay: Long): AttendanceLogEntity?
 
+    @Query("DELETE FROM attendance_logs WHERE subjectId = :subjectId AND epochDay = :epochDay")
+    suspend fun deleteAttendanceLog(subjectId: Long, epochDay: Long)
+
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertAttendanceLog(log: AttendanceLogEntity): Long
 
