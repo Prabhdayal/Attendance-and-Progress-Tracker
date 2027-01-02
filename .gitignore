@@ -32,4 +32,7 @@ captures/
 
 # Keystore files (never commit signing keys)
 *.jks
-*.keystore.agents/
+*.keystore
+.agents/
+.kotlin/
+
