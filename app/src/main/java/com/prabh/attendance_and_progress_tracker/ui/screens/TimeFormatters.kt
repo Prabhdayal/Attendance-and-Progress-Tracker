@@ -5,13 +5,18 @@ import java.util.Locale
 const val DEFAULT_LUNCH_START_MINUTES = 13 * 60 + 35 // 01:35 PM (815)
 const val DEFAULT_LUNCH_END_MINUTES = 14 * 60 + 30   // 02:30 PM (870)
 
-fun defaultMinutesForLecture(lectureNumber: Int, lunchEndMinutes: Int = DEFAULT_LUNCH_END_MINUTES): Int {
+fun defaultMinutesForLecture(
+    lectureNumber: Int,
+    lunchEndMinutes: Int = DEFAULT_LUNCH_END_MINUTES,
+    lectureDurationMinutes: Int = 55
+): Int {
     val clamped = lectureNumber.coerceIn(1, 8)
+    val duration = lectureDurationMinutes.coerceIn(20, 180)
     val baseStart = 9 * 60 // 09:00 AM (540)
     return if (clamped <= 5) {
-        baseStart + (clamped - 1) * 55
+        baseStart + (clamped - 1) * duration
     } else {
-        lunchEndMinutes + (clamped - 6) * 55
+        lunchEndMinutes + (clamped - 6) * duration
     }
 }
 

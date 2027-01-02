@@ -15,11 +15,40 @@ class AppPreferences(context: Context) {
         prefs.edit().putInt(KEY_SEMESTER_NUMBER, semesterNumber.coerceIn(1, 12)).apply()
     }
 
-    fun isUse12HourClock(): Boolean =
-        prefs.getBoolean(KEY_USE_12_HOUR, true)
+    // Spec #26: App uses 12-hour AM/PM clock exclusively.
+    fun isUse12HourClock(): Boolean = true
+    fun setUse12HourClock(@Suppress("UNUSED_PARAMETER") enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_USE_12_HOUR, true).apply()
+    }
 
-    fun setUse12HourClock(enabled: Boolean) {
-        prefs.edit().putBoolean(KEY_USE_12_HOUR, enabled).apply()
+    // Spec #27: Global lecture duration in minutes (default 55).
+    fun getLectureDurationMinutes(): Int =
+        prefs.getInt(KEY_LECTURE_DURATION_MINUTES, DEFAULT_LECTURE_DURATION_MINUTES).coerceIn(20, 180)
+
+    fun setLectureDurationMinutes(minutes: Int) {
+        prefs.edit().putInt(KEY_LECTURE_DURATION_MINUTES, minutes.coerceIn(20, 180)).apply()
+    }
+
+    // Spec #28: MST exam duration (default 90 min = 1h 30m) & configurable start-time slots.
+    fun getMstDurationMinutes(): Int =
+        prefs.getInt(KEY_MST_DURATION_MINUTES, DEFAULT_MST_DURATION_MINUTES).coerceIn(30, 240)
+
+    fun setMstDurationMinutes(minutes: Int) {
+        prefs.edit().putInt(KEY_MST_DURATION_MINUTES, minutes.coerceIn(30, 240)).apply()
+    }
+
+    fun getMstSlotStarts(): List<Int> {
+        val raw = prefs.getString(KEY_MST_SLOT_STARTS, DEFAULT_MST_SLOT_STARTS_CSV).orEmpty()
+        val parsed = raw.split(",")
+            .mapNotNull { it.trim().toIntOrNull()?.coerceIn(0, MAX_END_MINUTES) }
+        return if (parsed.size >= 3) parsed.take(3) else DEFAULT_MST_SLOT_STARTS
+    }
+
+    fun setMstSlotStarts(starts: List<Int>) {
+        val sanitized = (0..2).map { idx ->
+            starts.getOrElse(idx) { DEFAULT_MST_SLOT_STARTS[idx] }.coerceIn(0, MAX_END_MINUTES)
+        }
+        prefs.edit().putString(KEY_MST_SLOT_STARTS, sanitized.joinToString(",")).apply()
     }
 
     fun getLunchStartMinutes(): Int =
@@ -102,8 +131,19 @@ class AppPreferences(context: Context) {
     fun getAssignmentLeadDaysSecond(): Int = prefs.getInt(KEY_ASSIGNMENT_LEAD_DAYS_SECOND, DEFAULT_ASSIGNMENT_LEAD_DAYS_SECOND).coerceIn(1, 30)
     fun setAssignmentLeadDaysSecond(days: Int) = prefs.edit().putInt(KEY_ASSIGNMENT_LEAD_DAYS_SECOND, days.coerceIn(1, 30)).apply()
 
+    // Specs #23 & #25: Max marks for MST, Quiz, and Assignments
     fun getMstMaxMarks(): Double = prefs.getFloat(KEY_MST_MAX_MARKS, DEFAULT_MST_MAX_MARKS.toFloat()).toDouble().coerceAtLeast(1.0)
     fun setMstMaxMarks(maxMarks: Double) = prefs.edit().putFloat(KEY_MST_MAX_MARKS, maxMarks.coerceIn(1.0, 200.0).toFloat()).apply()
+
+    fun getQuizMaxMarks(): Double = prefs.getFloat(KEY_QUIZ_MAX_MARKS, DEFAULT_QUIZ_MAX_MARKS.toFloat()).toDouble().coerceAtLeast(1.0)
+    fun setQuizMaxMarks(maxMarks: Double) = prefs.edit().putFloat(KEY_QUIZ_MAX_MARKS, maxMarks.coerceIn(1.0, 200.0).toFloat()).apply()
+
+    fun getAssignmentMaxMarks(): Double = prefs.getFloat(KEY_ASSIGNMENT_MAX_MARKS, DEFAULT_ASSIGNMENT_MAX_MARKS.toFloat()).toDouble().coerceAtLeast(1.0)
+    fun setAssignmentMaxMarks(maxMarks: Double) = prefs.edit().putFloat(KEY_ASSIGNMENT_MAX_MARKS, maxMarks.coerceIn(1.0, 200.0).toFloat()).apply()
+
+    // Spec #39: Number of tutorials (tutes) per week
+    fun getTutesPerWeek(): Int = prefs.getInt(KEY_TUTES_PER_WEEK, DEFAULT_TUTES_PER_WEEK).coerceIn(0, 10)
+    fun setTutesPerWeek(count: Int) = prefs.edit().putInt(KEY_TUTES_PER_WEEK, count.coerceIn(0, 10)).apply()
 
     fun getThemeMode(): String = prefs.getString(KEY_THEME_MODE, THEME_DARK) ?: THEME_DARK
     fun setThemeMode(mode: String) {
@@ -118,6 +158,9 @@ class AppPreferences(context: Context) {
         private const val PREFS_NAME = "attendance_tracker_prefs"
         private const val KEY_SEMESTER_NUMBER = "semester_number"
         private const val KEY_USE_12_HOUR = "use_12_hour_clock"
+        private const val KEY_LECTURE_DURATION_MINUTES = "lecture_duration_minutes"
+        private const val KEY_MST_DURATION_MINUTES = "mst_duration_minutes"
+        private const val KEY_MST_SLOT_STARTS = "mst_slot_starts"
         private const val KEY_LUNCH_START_MINUTES = "lunch_start_minutes"
         private const val KEY_LUNCH_END_MINUTES = "lunch_end_minutes"
         private const val KEY_CHECK_IN_TIME_MINUTES = "check_in_time_minutes"
@@ -134,6 +177,9 @@ class AppPreferences(context: Context) {
         private const val KEY_ASSIGNMENT_LEAD_DAYS_FIRST = "assignment_lead_days_first"
         private const val KEY_ASSIGNMENT_LEAD_DAYS_SECOND = "assignment_lead_days_second"
         private const val KEY_MST_MAX_MARKS = "mst_max_marks"
+        private const val KEY_QUIZ_MAX_MARKS = "quiz_max_marks"
+        private const val KEY_ASSIGNMENT_MAX_MARKS = "assignment_max_marks"
+        private const val KEY_TUTES_PER_WEEK = "tutes_per_week"
         private const val KEY_THEME_MODE = "theme_mode"
 
         const val THEME_DARK = "dark"
@@ -143,6 +189,10 @@ class AppPreferences(context: Context) {
         private const val DEFAULT_SEMESTER_NUMBER = 5 // Odd -> +4 by default
         private const val MAX_START_MINUTES = 1438
         private const val MAX_END_MINUTES = 1439
+        const val DEFAULT_LECTURE_DURATION_MINUTES = 55
+        const val DEFAULT_MST_DURATION_MINUTES = 90 // 1h 30m
+        val DEFAULT_MST_SLOT_STARTS = listOf(570, 690, 810) // 09:30 AM, 11:30 AM, 01:30 PM
+        private const val DEFAULT_MST_SLOT_STARTS_CSV = "570,690,810"
         const val DEFAULT_LUNCH_START_MINUTES = 815 // 01:35 PM
         const val DEFAULT_LUNCH_END_MINUTES = 870   // 02:30 PM
         const val DEFAULT_CHECK_IN_TIME_MINUTES = 450 // 07:30 AM
@@ -153,5 +203,8 @@ class AppPreferences(context: Context) {
         const val DEFAULT_ASSIGNMENT_LEAD_DAYS_FIRST = 3
         const val DEFAULT_ASSIGNMENT_LEAD_DAYS_SECOND = 1
         const val DEFAULT_MST_MAX_MARKS = 20.0
+        const val DEFAULT_QUIZ_MAX_MARKS = 10.0
+        const val DEFAULT_ASSIGNMENT_MAX_MARKS = 10.0
+        const val DEFAULT_TUTES_PER_WEEK = 1
     }
 }

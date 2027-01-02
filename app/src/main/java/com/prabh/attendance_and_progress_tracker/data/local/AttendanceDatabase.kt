@@ -31,7 +31,7 @@ class AttendanceConverters {
         HolidayEntity::class,
         AssignmentEntity::class
     ],
-    version = 8,
+    version = 9,
     exportSchema = true
 )
 @TypeConverters(AttendanceConverters::class)
@@ -58,7 +58,8 @@ abstract class AttendanceDatabase : RoomDatabase() {
                         MIGRATION_4_5,
                         MIGRATION_5_6,
                         MIGRATION_6_7,
-                        MIGRATION_7_8
+                        MIGRATION_7_8,
+                        MIGRATION_8_9
                     )
                     .build().also { INSTANCE = it }
             }
@@ -179,6 +180,15 @@ abstract class AttendanceDatabase : RoomDatabase() {
                         )
                     }
                 }
+            }
+        }
+
+        val MIGRATION_8_9 = object : Migration(8, 9) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE subjects ADD COLUMN credits INTEGER NOT NULL DEFAULT 3")
+                db.execSQL("ALTER TABLE subjects ADD COLUMN hasTutes INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE subjects ADD COLUMN tutesAttended INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE subjects ADD COLUMN tutesConducted INTEGER NOT NULL DEFAULT 0")
             }
         }
     }

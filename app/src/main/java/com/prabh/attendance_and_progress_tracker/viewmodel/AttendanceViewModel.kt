@@ -39,6 +39,7 @@ import java.time.LocalTime
 data class SubjectDashboardItem(
     val subject: SubjectEntity,
     val summary: AttendanceSummary,
+    val rawSummary: AttendanceSummary,
     val exactAttendedClasses: Int,
     val exactConductedClasses: Int,
     val internalMarksTotal: Double,
@@ -74,12 +75,11 @@ class AttendanceViewModel(
         if (semesterNumberFlow.value % 2 == 0) SemesterType.EVEN else SemesterType.ODD
     )
 
-    private val use12HourClockFlow = MutableStateFlow(preferences.isUse12HourClock())
+    private val use12HourClockFlow = MutableStateFlow(true) // Spec #26: always 12-hour AM/PM clock
     private val currentDateFlow = MutableStateFlow(LocalDate.now())
     private val themeModeFlow = MutableStateFlow(preferences.getThemeMode())
 
-    val use12HourClock: StateFlow<Boolean> = use12HourClockFlow
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), preferences.isUse12HourClock())
+    val use12HourClock: StateFlow<Boolean> = use12HourClockFlow.asStateFlow()
 
     val themeMode: StateFlow<String> = themeModeFlow.asStateFlow()
 
@@ -95,9 +95,9 @@ class AttendanceViewModel(
         }
     }
 
-    fun setUse12HourClock(enabled: Boolean) {
-        preferences.setUse12HourClock(enabled)
-        use12HourClockFlow.value = enabled
+    fun setUse12HourClock(@Suppress("UNUSED_PARAMETER") enabled: Boolean) {
+        preferences.setUse12HourClock(true)
+        use12HourClockFlow.value = true
     }
 
     fun selectSemester(semesterNumber: Int) {
@@ -141,12 +141,14 @@ class AttendanceViewModel(
         val items = subjects.map { subject ->
             val subjectLogs = logsBySubject[subject.id].orEmpty()
             val classWeight = if (subject.isLab) 2 else 1
+            val tuteBonus = if (subject.hasTutes) subject.tuteBonusLectures() else 0
             val summary = AttendanceCalculator.calculateAttendance(
                 logs = subjectLogs,
                 targetPercentage = subject.targetPercentage,
                 semesterType = semesterType,
                 applyMstBenefits = true,
-                classWeight = classWeight
+                classWeight = classWeight,
+                extraBonusLectures = tuteBonus
             )
 
             val rawSummary = AttendanceCalculator.calculateAttendance(
@@ -181,6 +183,7 @@ class AttendanceViewModel(
             SubjectDashboardItem(
                 subject = subject,
                 summary = summary,
+                rawSummary = rawSummary,
                 exactAttendedClasses = exactAttended,
                 exactConductedClasses = exactConducted,
                 internalMarksTotal = internalTotal,
@@ -396,6 +399,99 @@ class AttendanceViewModel(
 
     private val mstMaxMarksFlow = MutableStateFlow(preferences.getMstMaxMarks())
     val mstMaxMarks: StateFlow<Double> = mstMaxMarksFlow.asStateFlow()
+
+    private val quizMaxMarksFlow = MutableStateFlow(preferences.getQuizMaxMarks())
+    val quizMaxMarks: StateFlow<Double> = quizMaxMarksFlow.asStateFlow()
+
+    private val assignmentMaxMarksFlow = MutableStateFlow(preferences.getAssignmentMaxMarks())
+    val assignmentMaxMarks: StateFlow<Double> = assignmentMaxMarksFlow.asStateFlow()
+
+    private val lectureDurationMinutesFlow = MutableStateFlow(preferences.getLectureDurationMinutes())
+    val lectureDurationMinutes: StateFlow<Int> = lectureDurationMinutesFlow.asStateFlow()
+
+    private val mstDurationMinutesFlow = MutableStateFlow(preferences.getMstDurationMinutes())
+    val mstDurationMinutes: StateFlow<Int> = mstDurationMinutesFlow.asStateFlow()
+
+    private val mstSlotStartsFlow = MutableStateFlow(preferences.getMstSlotStarts())
+    val mstSlotStarts: StateFlow<List<Int>> = mstSlotStartsFlow.asStateFlow()
+
+    private val tutesPerWeekFlow = MutableStateFlow(preferences.getTutesPerWeek())
+    val tutesPerWeek: StateFlow<Int> = tutesPerWeekFlow.asStateFlow()
+
+    fun setQuizMaxMarks(maxMarks: Double) {
+        preferences.setQuizMaxMarks(maxMarks)
+        quizMaxMarksFlow.value = preferences.getQuizMaxMarks()
+    }
+
+    fun setAssignmentMaxMarks(maxMarks: Double) {
+        preferences.setAssignmentMaxMarks(maxMarks)
+        assignmentMaxMarksFlow.value = preferences.getAssignmentMaxMarks()
+    }
+
+    fun setLectureDurationMinutes(minutes: Int) {
+        preferences.setLectureDurationMinutes(minutes)
+        val updatedDuration = preferences.getLectureDurationMinutes()
+        lectureDurationMinutesFlow.value = updatedDuration
+        // Keep existing timetable slot timings aligned with the global lecture duration
+        val lunchEnd = lunchEndMinutesFlow.value
+        val existingSlots = uiState.value.timetableSlots
+        if (existingSlots.isNotEmpty()) {
+            viewModelScope.launch {
+                existingSlots.forEach { slot ->
+                    val newDuration = if (slot.durationMinutes >= 100 || uiState.value.subjects.any { it.subject.id == slot.subjectId && it.subject.isLab }) {
+                        updatedDuration * 2
+                    } else {
+                        updatedDuration
+                    }
+                    val newStart = defaultMinutesForLecture(slot.lectureNumber, lunchEnd, updatedDuration)
+                    repository.updateTimetableSlot(
+                        slot.copy(startMinutesOfDay = newStart, durationMinutes = newDuration)
+                    )
+                }
+                onScheduleChanged?.invoke()
+            }
+        } else {
+            onScheduleChanged?.invoke()
+        }
+    }
+
+    fun setMstDurationMinutes(minutes: Int) {
+        preferences.setMstDurationMinutes(minutes)
+        mstDurationMinutesFlow.value = preferences.getMstDurationMinutes()
+    }
+
+    fun setMstSlotStart(slotIndex: Int, startMinutes: Int) {
+        val current = mstSlotStartsFlow.value.toMutableList()
+        while (current.size < 3) current.add(AppPreferences.DEFAULT_MST_SLOT_STARTS[current.size])
+        if (slotIndex in 0..2) {
+            current[slotIndex] = startMinutes.coerceIn(0, 1439)
+            preferences.setMstSlotStarts(current)
+            mstSlotStartsFlow.value = preferences.getMstSlotStarts()
+        }
+    }
+
+    fun setTutesPerWeek(count: Int) {
+        preferences.setTutesPerWeek(count)
+        tutesPerWeekFlow.value = preferences.getTutesPerWeek()
+    }
+
+    fun recordTute(subjectId: Long, attended: Boolean) {
+        val subject = uiState.value.subjects.firstOrNull { it.subject.id == subjectId }?.subject ?: return
+        val newAttended = subject.tutesAttended + if (attended) 1 else 0
+        val newConducted = subject.tutesConducted + 1
+        viewModelScope.launch {
+            repository.updateSubjectTutes(subjectId, newAttended, newConducted)
+        }
+    }
+
+    fun undoLastTute(subjectId: Long, wasAttended: Boolean) {
+        val subject = uiState.value.subjects.firstOrNull { it.subject.id == subjectId }?.subject ?: return
+        val newConducted = (subject.tutesConducted - 1).coerceAtLeast(0)
+        val newAttended = (subject.tutesAttended - if (wasAttended) 1 else 0).coerceIn(0, newConducted)
+        viewModelScope.launch {
+            repository.updateSubjectTutes(subjectId, newAttended, newConducted)
+        }
+    }
 
     fun setClassRemindersEnabled(enabled: Boolean) {
         preferences.setClassRemindersEnabled(enabled)
@@ -685,11 +781,14 @@ class AttendanceViewModel(
     fun buildBackupJson(): String {
         val state = uiState.value
         val root = JSONObject()
-        root.put("version", 4)
+        root.put("version", 5)
         root.put("exportedAtEpochDay", LocalDate.now().toEpochDay())
         root.put("semesterNumber", state.semesterNumber)
         root.put("semesterType", state.semesterType.name)
-        root.put("use12HourClock", use12HourClockFlow.value)
+        root.put("use12HourClock", true)
+        root.put("lectureDurationMinutes", lectureDurationMinutesFlow.value)
+        root.put("mstDurationMinutes", mstDurationMinutesFlow.value)
+        root.put("mstSlotStarts", JSONArray(mstSlotStartsFlow.value))
         root.put("lunchStartMinutes", lunchStartMinutesFlow.value)
         root.put("lunchEndMinutes", lunchEndMinutesFlow.value)
         root.put("checkInEnabled", checkInEnabledFlow.value)
@@ -705,6 +804,9 @@ class AttendanceViewModel(
         root.put("assignmentLeadDaysFirst", assignmentLeadDaysFirstFlow.value)
         root.put("assignmentLeadDaysSecond", assignmentLeadDaysSecondFlow.value)
         root.put("mstMaxMarks", mstMaxMarksFlow.value)
+        root.put("quizMaxMarks", quizMaxMarksFlow.value)
+        root.put("assignmentMaxMarks", assignmentMaxMarksFlow.value)
+        root.put("tutesPerWeek", tutesPerWeekFlow.value)
         root.put("themeMode", themeModeFlow.value)
 
         val subjectsArray = JSONArray()
@@ -718,6 +820,10 @@ class AttendanceViewModel(
                     put("roomLocation", s.roomLocation)
                     put("targetPercentage", s.targetPercentage)
                     put("isLab", s.isLab)
+                    put("credits", s.credits)
+                    put("hasTutes", s.hasTutes)
+                    put("tutesAttended", s.tutesAttended)
+                    put("tutesConducted", s.tutesConducted)
                     put("mst1Marks", s.mst1Marks)
                     put("mst2Marks", s.mst2Marks)
                     put("quiz1Marks", s.quiz1Marks)
@@ -836,6 +942,10 @@ class AttendanceViewModel(
                         roomLocation = obj.optString("roomLocation", ""),
                         targetPercentage = obj.optDouble("targetPercentage", 75.0),
                         isLab = obj.optBoolean("isLab", false),
+                        credits = obj.optInt("credits", 3).coerceIn(1, 10),
+                        hasTutes = obj.optBoolean("hasTutes", false),
+                        tutesAttended = obj.optInt("tutesAttended", 0).coerceAtLeast(0),
+                        tutesConducted = obj.optInt("tutesConducted", 0).coerceAtLeast(0),
                         colorHex = if (obj.has("colorHex") && !obj.isNull("colorHex")) {
                             obj.getLong("colorHex")
                         } else {
@@ -1028,6 +1138,31 @@ class AttendanceViewModel(
                 if (root.has("mstMaxMarks")) {
                     setMstMaxMarks(root.optDouble("mstMaxMarks", mstMaxMarksFlow.value))
                 }
+                if (root.has("quizMaxMarks")) {
+                    setQuizMaxMarks(root.optDouble("quizMaxMarks", quizMaxMarksFlow.value))
+                }
+                if (root.has("assignmentMaxMarks")) {
+                    setAssignmentMaxMarks(root.optDouble("assignmentMaxMarks", assignmentMaxMarksFlow.value))
+                }
+                if (root.has("lectureDurationMinutes")) {
+                    val dur = root.optInt("lectureDurationMinutes", lectureDurationMinutesFlow.value)
+                    preferences.setLectureDurationMinutes(dur)
+                    lectureDurationMinutesFlow.value = preferences.getLectureDurationMinutes()
+                }
+                if (root.has("mstDurationMinutes")) {
+                    setMstDurationMinutes(root.optInt("mstDurationMinutes", mstDurationMinutesFlow.value))
+                }
+                if (root.has("mstSlotStarts")) {
+                    val arr = root.optJSONArray("mstSlotStarts")
+                    if (arr != null && arr.length() >= 3) {
+                        val parsed = (0..2).map { arr.optInt(it, AppPreferences.DEFAULT_MST_SLOT_STARTS[it]) }
+                        preferences.setMstSlotStarts(parsed)
+                        mstSlotStartsFlow.value = preferences.getMstSlotStarts()
+                    }
+                }
+                if (root.has("tutesPerWeek")) {
+                    setTutesPerWeek(root.optInt("tutesPerWeek", tutesPerWeekFlow.value))
+                }
                 if (root.has("themeMode")) {
                     setThemeMode(root.optString("themeMode", themeModeFlow.value))
                 }
@@ -1043,12 +1178,15 @@ class AttendanceViewModel(
     fun addSubject(
         name: String,
         code: String,
-        roomLocation: String,
+        roomLocation: String = "",
         isLab: Boolean,
+        credits: Int = 3,
+        hasTutes: Boolean = false,
         colorHex: Long? = null
     ) {
         val trimmedName = name.trim()
-        if (trimmedName.isEmpty()) return
+        val trimmedCode = code.trim()
+        if (trimmedName.isEmpty() || trimmedCode.isEmpty()) return
 
         val usedColors = uiState.value.subjects.map { it.subject.colorHex }
         val resolvedColor = colorHex ?: nextDistinctSubjectColorHex(usedColors)
@@ -1057,10 +1195,12 @@ class AttendanceViewModel(
             repository.addSubject(
                 SubjectEntity(
                     name = trimmedName,
-                    code = code.trim(),
+                    code = trimmedCode,
                     roomLocation = roomLocation.trim(),
                     targetPercentage = 75.0,
                     isLab = isLab,
+                    credits = credits.coerceIn(1, 10),
+                    hasTutes = hasTutes,
                     colorHex = resolvedColor
                 )
             )
@@ -1075,20 +1215,25 @@ class AttendanceViewModel(
         roomLocation: String,
         colorHex: Long,
         targetPercentage: Double,
-        isLab: Boolean
+        isLab: Boolean,
+        credits: Int = 3,
+        hasTutes: Boolean = false
     ) {
         val trimmedName = name.trim()
-        if (trimmedName.isEmpty()) return
+        val trimmedCode = code.trim()
+        if (trimmedName.isEmpty() || trimmedCode.isEmpty()) return
 
         viewModelScope.launch {
             repository.updateSubjectDetails(
                 subjectId = subjectId,
                 name = trimmedName,
-                code = code.trim(),
+                code = trimmedCode,
                 roomLocation = roomLocation.trim(),
                 colorHex = colorHex,
                 targetPercentage = targetPercentage.coerceIn(1.0, 100.0),
-                isLab = isLab
+                isLab = isLab,
+                credits = credits.coerceIn(1, 10),
+                hasTutes = hasTutes
             )
             onScheduleChanged?.invoke()
         }
@@ -1142,12 +1287,13 @@ class AttendanceViewModel(
     ) {
         viewModelScope.launch {
             val safeMst2 = if (mst1 != null) mst2 else null
+            val safeQuiz2 = if (quiz1 != null) quiz2 else null // Spec #24: lock Quiz 2 until Quiz 1 entered
             repository.updateMarks(
                 subjectId = subjectId,
                 mst1 = mst1,
                 mst2 = safeMst2,
                 quiz1 = quiz1,
-                quiz2 = quiz2,
+                quiz2 = safeQuiz2,
                 assignment = assignment
             )
         }
@@ -1159,33 +1305,44 @@ class AttendanceViewModel(
         lectureNumber: Int,
         roomLocation: String,
         isLab: Boolean,
-        startMinutesOfDay: Int = defaultMinutesForLecture(lectureNumber, lunchEndMinutesFlow.value),
-        durationMinutes: Int = if (isLab) 110 else 55
-    ): Boolean {
-        if (dayOfWeek !in 1..5 || lectureNumber !in 1..8) return false
-        if (isLab && (lectureNumber == 5 || lectureNumber == 8)) return false
-        if (hasLectureNumberCollision(dayOfWeek, lectureNumber, durationMinutes)) return false
-        if (hasSlotCollision(dayOfWeek, startMinutesOfDay, durationMinutes)) return false
+        startMinutesOfDay: Int? = null,
+        durationMinutes: Int? = null
+    ): String? {
+        if (dayOfWeek !in 1..5 || lectureNumber !in 1..8) return "Select Mon–Fri and lecture L1–L8."
+        if (isLab && (lectureNumber == 5 || lectureNumber == 8)) return "Labs span 2 lectures and cannot start at L5 or L8."
 
-        val endMinutes = startMinutesOfDay + durationMinutes
-        val lunchStart = lunchStartMinutesFlow.value
-        val lunchEnd = lunchEndMinutesFlow.value
-        if (startMinutesOfDay < lunchEnd && endMinutes > lunchStart) return false
+        val subject = uiState.value.subjects.firstOrNull { it.subject.id == subjectId }?.subject
+        val weeklyLimit = subject?.credits?.coerceAtLeast(1) ?: 10
+        val currentWeeklyCount = uiState.value.timetableSlots.count { it.subjectId == subjectId }
+        if (currentWeeklyCount >= weeklyLimit) {
+            return "Weekly limit reached: ${subject?.name ?: "Subject"} has $weeklyLimit credit(s) ($weeklyLimit lecture/week)."
+        }
+
+        val unitDuration = lectureDurationMinutesFlow.value
+        val resolvedDuration = durationMinutes ?: if (isLab) unitDuration * 2 else unitDuration
+        val resolvedStart = startMinutesOfDay ?: defaultMinutesForLecture(lectureNumber, lunchEndMinutesFlow.value, unitDuration)
+
+        if (hasLectureNumberCollision(dayOfWeek, lectureNumber, resolvedDuration)) {
+            return "Lecture slot L$lectureNumber on ${java.time.DayOfWeek.of(dayOfWeek).name} is already occupied."
+        }
+        if (hasSlotCollision(dayOfWeek, resolvedStart, resolvedDuration)) {
+            return "Time overlaps with another class."
+        }
 
         viewModelScope.launch {
             repository.addTimetableSlot(
                 TimetableEntity(
                     subjectId = subjectId,
                     dayOfWeek = dayOfWeek,
-                    startMinutesOfDay = startMinutesOfDay,
-                    durationMinutes = durationMinutes,
+                    startMinutesOfDay = resolvedStart,
+                    durationMinutes = resolvedDuration,
                     lectureNumber = lectureNumber,
                     roomLocation = roomLocation.trim()
                 )
             )
             onScheduleChanged?.invoke()
         }
-        return true
+        return null
     }
 
     fun deleteTimetableSlot(slot: TimetableEntity) {
@@ -1200,26 +1357,20 @@ class AttendanceViewModel(
         dayOfWeek: Int,
         lectureNumber: Int,
         roomLocation: String,
-        startMinutesOfDay: Int
-    ): Boolean {
-        if (dayOfWeek !in 1..5 || lectureNumber !in 1..8) return false
-        val duration = if (existing.durationMinutes == 110) 110 else 55
-        if (duration == 110 && (lectureNumber == 5 || lectureNumber == 8)) return false
-        if (hasLectureNumberCollision(dayOfWeek, lectureNumber, duration, ignoreSlotId = existing.id)) return false
-
-        val endMinutes = startMinutesOfDay + duration
-        val lunchStart = lunchStartMinutesFlow.value
-        val lunchEnd = lunchEndMinutesFlow.value
-        if (startMinutesOfDay < lunchEnd && endMinutes > lunchStart) return false
-
-        if (
-            hasSlotCollision(
-                dayOfWeek = dayOfWeek,
-                startMinutesOfDay = startMinutesOfDay,
-                durationMinutes = duration,
-                ignoreSlotId = existing.id
-            )
-        ) return false
+        startMinutesOfDay: Int? = null
+    ): String? {
+        if (dayOfWeek !in 1..5 || lectureNumber !in 1..8) return "Select Mon–Fri and lecture L1–L8."
+        val isLab = uiState.value.subjects.any { it.subject.id == existing.subjectId && it.subject.isLab }
+        val unitDuration = lectureDurationMinutesFlow.value
+        val duration = if (isLab) unitDuration * 2 else unitDuration
+        if (isLab && (lectureNumber == 5 || lectureNumber == 8)) return "Labs span 2 lectures and cannot start at L5 or L8."
+        if (hasLectureNumberCollision(dayOfWeek, lectureNumber, duration, ignoreSlotId = existing.id)) {
+            return "Lecture slot L$lectureNumber is already occupied."
+        }
+        val resolvedStart = startMinutesOfDay ?: defaultMinutesForLecture(lectureNumber, lunchEndMinutesFlow.value, unitDuration)
+        if (hasSlotCollision(dayOfWeek, resolvedStart, duration, ignoreSlotId = existing.id)) {
+            return "Time overlaps with another class."
+        }
 
         viewModelScope.launch {
             repository.updateTimetableSlot(
@@ -1227,13 +1378,13 @@ class AttendanceViewModel(
                     dayOfWeek = dayOfWeek,
                     lectureNumber = lectureNumber,
                     roomLocation = roomLocation.trim(),
-                    startMinutesOfDay = startMinutesOfDay,
+                    startMinutesOfDay = resolvedStart,
                     durationMinutes = duration
                 )
             )
             onScheduleChanged?.invoke()
         }
-        return true
+        return null
     }
 
     class Factory(
@@ -1257,16 +1408,15 @@ class AttendanceViewModel(
         durationMinutes: Int,
         ignoreSlotId: Long? = null
     ): Boolean {
-        val requestedRange = if (durationMinutes == 110) lectureNumber..(lectureNumber + 1) else lectureNumber..lectureNumber
+        val unitDuration = lectureDurationMinutesFlow.value
+        val requestedSpan = if (durationMinutes > unitDuration + 10) 2 else 1
+        val requestedRange = lectureNumber..(lectureNumber + requestedSpan - 1)
         return uiState.value.timetableSlots
             .asSequence()
             .filter { it.id != ignoreSlotId && it.dayOfWeek == dayOfWeek }
             .any { existing ->
-                val existingRange = if (existing.durationMinutes == 110) {
-                    existing.lectureNumber..(existing.lectureNumber + 1)
-                } else {
-                    existing.lectureNumber..existing.lectureNumber
-                }
+                val existingSpan = if (existing.durationMinutes > unitDuration + 10) 2 else 1
+                val existingRange = existing.lectureNumber..(existing.lectureNumber + existingSpan - 1)
                 requestedRange.first <= existingRange.last && requestedRange.last >= existingRange.first
             }
     }

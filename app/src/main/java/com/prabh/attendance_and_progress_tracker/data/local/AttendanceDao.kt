@@ -27,7 +27,9 @@ interface AttendanceDao {
                 roomLocation = :roomLocation,
                 colorHex = :colorHex,
                 targetPercentage = :targetPercentage,
-                isLab = :isLab
+                isLab = :isLab,
+                credits = :credits,
+                hasTutes = :hasTutes
             WHERE id = :subjectId
         """
     )
@@ -38,7 +40,23 @@ interface AttendanceDao {
         roomLocation: String,
         colorHex: Long,
         targetPercentage: Double,
-        isLab: Boolean
+        isLab: Boolean,
+        credits: Int,
+        hasTutes: Boolean
+    )
+
+    @Query(
+        """
+            UPDATE subjects
+            SET tutesAttended = :tutesAttended,
+                tutesConducted = :tutesConducted
+            WHERE id = :subjectId
+        """
+    )
+    suspend fun updateSubjectTutes(
+        subjectId: Long,
+        tutesAttended: Int,
+        tutesConducted: Int
     )
 
     @Query(

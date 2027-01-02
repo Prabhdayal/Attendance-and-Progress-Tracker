@@ -61,10 +61,8 @@ import com.prabh.attendance_and_progress_tracker.ui.screens.SettingsScreen
 import com.prabh.attendance_and_progress_tracker.ui.screens.SubjectDetailScreen
 import com.prabh.attendance_and_progress_tracker.ui.screens.WeeklyTimetableScreen
 import com.prabh.attendance_and_progress_tracker.ui.theme.AttendanceAndProgressTrackerTheme
-import com.prabh.attendance_and_progress_tracker.util.loadDeviceCalendarHolidayEpochDays
 import com.prabh.attendance_and_progress_tracker.viewmodel.AttendanceViewModel
 import kotlinx.coroutines.launch
-import java.time.YearMonth
 
 private data class BottomNavTab(
     val route: String,
@@ -162,23 +160,6 @@ class MainActivity : ComponentActivity() {
             }
 
             val coroutineScope = rememberCoroutineScope()
-            var deviceHolidayEpochDays by remember { mutableStateOf<Set<Long>>(emptySet()) }
-            var calendarMonth by remember { mutableStateOf(YearMonth.now()) }
-
-            fun syncCalendarHolidays(targetMonth: YearMonth) {
-                coroutineScope.launch {
-                    deviceHolidayEpochDays = loadDeviceCalendarHolidayEpochDays(
-                        context = context,
-                        month = targetMonth
-                    )
-                }
-            }
-
-            val calendarPermissionLauncher = rememberLauncherForActivityResult(
-                contract = ActivityResultContracts.RequestPermission()
-            ) { granted ->
-                if (granted) syncCalendarHolidays(calendarMonth)
-            }
 
             AttendanceAndProgressTrackerTheme(darkTheme = isDark) {
                 val navController = rememberNavController()
@@ -266,29 +247,10 @@ class MainActivity : ComponentActivity() {
                             )
                         }
                         composable("calendar") {
-                            val hasPermission = ContextCompat.checkSelfPermission(
-                                context,
-                                Manifest.permission.READ_CALENDAR
-                            ) == PackageManager.PERMISSION_GRANTED
-
-                            LaunchedEffect(calendarMonth, hasPermission) {
-                                if (hasPermission) syncCalendarHolidays(calendarMonth)
-                            }
                             CalendarScreen(
                                 viewModel = viewModel,
                                 onBack = { navController.popBackStack() },
-                                deviceHolidayEpochDays = deviceHolidayEpochDays,
-                                currentMonth = calendarMonth,
-                                onMonthChange = { calendarMonth = it },
-                                onRequestCalendarSync = { month ->
-                                    calendarMonth = month
-                                    val grantedNow = ContextCompat.checkSelfPermission(
-                                        context,
-                                        Manifest.permission.READ_CALENDAR
-                                    ) == PackageManager.PERMISSION_GRANTED
-                                    if (grantedNow) syncCalendarHolidays(month)
-                                    else calendarPermissionLauncher.launch(Manifest.permission.READ_CALENDAR)
-                                }
+                                onSubjectClick = { id -> navController.navigate("subject/$id") }
                             )
                         }
                         composable("subject/{id}") { backStackEntry ->

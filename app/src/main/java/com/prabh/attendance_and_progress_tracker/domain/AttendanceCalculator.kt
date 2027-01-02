@@ -20,12 +20,18 @@ data class AttendanceSummary(
 )
 
 object AttendanceCalculator {
+    /**
+     * Spec #39: Every 4 attended tutorials (tutes) convert to 1 full lecture bonus.
+     */
+    fun tuteBonusLectures(tutesAttended: Int): Int = (tutesAttended / 4).coerceAtLeast(0)
+
     fun calculateAttendance(
         logs: List<AttendanceLogEntity>,
         targetPercentage: Double = 75.0,
         semesterType: SemesterType = SemesterType.ODD,
         applyMstBenefits: Boolean = true,
-        classWeight: Int = 1
+        classWeight: Int = 1,
+        extraBonusLectures: Int = 0
     ): AttendanceSummary {
         val weight = classWeight.coerceAtLeast(1)
         val validLogs = logs.filter { it.status != AttendanceStatus.CANCELLED }
@@ -36,7 +42,11 @@ object AttendanceCalculator {
                 it.isMstBenefit
         } * weight
 
-        val benefitCredits = if (applyMstBenefits) semesterType.mstBenefitPerSubject else 0
+        val benefitCredits = if (applyMstBenefits) {
+            semesterType.mstBenefitPerSubject + extraBonusLectures.coerceAtLeast(0)
+        } else {
+            0
+        }
         return summarizeCounts(
             attended = loggedPresent + benefitCredits,
             conducted = loggedConducted + benefitCredits,

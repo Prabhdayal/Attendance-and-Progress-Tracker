@@ -45,7 +45,9 @@ class AttendanceRepository(
         roomLocation: String,
         colorHex: Long,
         targetPercentage: Double,
-        isLab: Boolean
+        isLab: Boolean,
+        credits: Int = 3,
+        hasTutes: Boolean = false
     ) = dao.updateSubjectDetails(
         subjectId = subjectId,
         name = name,
@@ -53,7 +55,19 @@ class AttendanceRepository(
         roomLocation = roomLocation,
         colorHex = colorHex,
         targetPercentage = targetPercentage,
-        isLab = isLab
+        isLab = isLab,
+        credits = credits.coerceIn(1, 10),
+        hasTutes = hasTutes
+    )
+
+    suspend fun updateSubjectTutes(
+        subjectId: Long,
+        tutesAttended: Int,
+        tutesConducted: Int
+    ) = dao.updateSubjectTutes(
+        subjectId = subjectId,
+        tutesAttended = tutesAttended.coerceAtLeast(0),
+        tutesConducted = tutesConducted.coerceAtLeast(0)
     )
 
     suspend fun updateMarks(
