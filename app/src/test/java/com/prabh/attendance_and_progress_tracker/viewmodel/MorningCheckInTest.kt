@@ -109,6 +109,7 @@ class MorningCheckInTest {
         assertEquals("01:35 PM – 02:30 PM", formatLunchWindow(815, 870, use12Hour = true))
         assertEquals("13:35 – 14:30", formatLunchWindow(815, 870, use12Hour = false))
         assertEquals(540, defaultMinutesForLecture(1)) // 09:00 AM
+        assertEquals(600, defaultMinutesForLecture(2, lectureDurationMinutes = 60)) // 10:00 AM with 60m duration
         assertEquals(900, defaultMinutesForLecture(6, lunchEndMinutes = 900)) // 03:00 PM
         assertEquals(450, parseTimeStringToMinutes("07:30 AM", use12Hour = true))
         assertEquals(815, parseTimeStringToMinutes("13:35", use12Hour = false))

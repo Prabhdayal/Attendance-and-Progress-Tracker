@@ -71,10 +71,8 @@ import com.prabh.attendance_and_progress_tracker.data.local.TimetableEntity
 import com.prabh.attendance_and_progress_tracker.domain.AttendanceCalculator
 import com.prabh.attendance_and_progress_tracker.domain.SemesterType
 import com.prabh.attendance_and_progress_tracker.ui.components.AppDatePickerDialog
-import com.prabh.attendance_and_progress_tracker.ui.components.AppTimePickerDialog
 import com.prabh.attendance_and_progress_tracker.ui.components.DateSelectorField
 import com.prabh.attendance_and_progress_tracker.ui.components.EditSubjectDialog
-import com.prabh.attendance_and_progress_tracker.ui.components.TimeSelectorField
 import com.prabh.attendance_and_progress_tracker.ui.theme.AppTheme
 import com.prabh.attendance_and_progress_tracker.viewmodel.AttendanceViewModel
 import java.time.DayOfWeek
@@ -107,10 +105,13 @@ fun SubjectDetailScreen(
     val statusColors = AppTheme.status
     val keyboardController = LocalSoftwareKeyboardController.current
     val state by viewModel.uiState.collectAsState()
-    val use12Hour by viewModel.use12HourClock.collectAsState()
     val lunchWindow by viewModel.lunchWindow.collectAsState()
     val lunchWindowLabel by viewModel.lunchWindowLabel.collectAsState()
+    val lectureDurationMinutes by viewModel.lectureDurationMinutes.collectAsState()
     val mstMaxMarks by viewModel.mstMaxMarks.collectAsState()
+    val quizMaxMarks by viewModel.quizMaxMarks.collectAsState()
+    val assignmentMaxMarks by viewModel.assignmentMaxMarks.collectAsState()
+    val tutesPerWeek by viewModel.tutesPerWeek.collectAsState()
 
     val item = state.subjects.firstOrNull { it.subject.id == subjectId } ?: return
     val subject = item.subject
@@ -131,17 +132,11 @@ fun SubjectDetailScreen(
     }
 
     val summary = item.summary
-    val bonusLectures = if (state.semesterType == SemesterType.EVEN) 6 else 4
+    val mstBonusLectures = if (state.semesterType == SemesterType.EVEN) 6 else 4
+    val tuteBonusLectures = if (subject.hasTutes) subject.tuteBonusLectures() else 0
+    val totalBonusLectures = mstBonusLectures + tuteBonusLectures
     val targetPercent = subject.targetPercentage
-    val noBonusSummary = remember(subjectLogs, targetPercent, state.semesterType, classWeight) {
-        AttendanceCalculator.calculateAttendance(
-            logs = subjectLogs,
-            targetPercentage = targetPercent,
-            semesterType = state.semesterType,
-            applyMstBenefits = false,
-            classWeight = classWeight
-        )
-    }
+    val noBonusSummary = item.rawSummary
 
     val tabTitles = remember { listOf("Overview", "Marks", "Schedule", "History") }
     var selectedTab by rememberSaveable(subjectId) { mutableIntStateOf(0) }
@@ -158,21 +153,18 @@ fun SubjectDetailScreen(
     var marksMessage by remember { mutableStateOf("") }
     var isMarksError by remember { mutableStateOf(false) }
     val mst1Entered = mst1.trim().toDoubleOrNull() != null
+    val quiz1Entered = quiz1.trim().toDoubleOrNull() != null // Spec #24
 
     // --- Assignments date picker ---
     var editingAssignmentDueNum by remember { mutableStateOf<Int?>(null) }
 
-    // --- Schedule form state ---
+    // --- Schedule form state (Spec #27: no custom per-lecture time; computed from global duration!) ---
     var selectedDay by rememberSaveable(subject.id) { mutableIntStateOf(1) }
     var selectedLecture by rememberSaveable(subject.id) { mutableIntStateOf(1) }
-    var slotStartMinutes by rememberSaveable(subject.id) {
-        mutableIntStateOf(defaultMinutesForLecture(1, lunchWindow.second))
-    }
     var lectureRoom by rememberSaveable(subject.id) { mutableStateOf(subject.roomLocation) }
     var editingSlot by remember(subject.id) { mutableStateOf<TimetableEntity?>(null) }
     var slotStatusMessage by remember { mutableStateOf("") }
     var isSlotError by remember { mutableStateOf(false) }
-    var showSlotTimePicker by remember { mutableStateOf(false) }
 
     // --- Retroactive attendance state ---
     val today = state.currentDate
@@ -190,7 +182,6 @@ fun SubjectDetailScreen(
         selectedDay = 1
         selectedLecture = 1
         lectureRoom = subject.roomLocation
-        slotStartMinutes = defaultMinutesForLecture(1, lunchWindow.second)
     }
 
     val saveMarksAction = {
@@ -198,7 +189,7 @@ fun SubjectDetailScreen(
         val m1Val = if (mst1.isBlank()) null else mst1.toDoubleOrNull()
         val m2Val = if (!mst1Entered || mst2.isBlank()) null else mst2.toDoubleOrNull()
         val q1Val = if (quiz1.isBlank()) null else quiz1.toDoubleOrNull()
-        val q2Val = if (quiz2.isBlank()) null else quiz2.toDoubleOrNull()
+        val q2Val = if (!quiz1Entered || quiz2.isBlank()) null else quiz2.toDoubleOrNull()
         val aVal = if (assignment.isBlank()) null else assignment.toDoubleOrNull()
 
         val error = when {
@@ -206,12 +197,12 @@ fun SubjectDetailScreen(
                 "MST 1 must be between 0 and ${mstMaxMarks.toInt()}."
             mst1Entered && mst2.isNotBlank() && (m2Val == null || m2Val < 0.0 || m2Val > mstMaxMarks) ->
                 "MST 2 must be between 0 and ${mstMaxMarks.toInt()}."
-            quiz1.isNotBlank() && (q1Val == null || q1Val < 0.0 || q1Val > 100.0) ->
-                "Quiz 1 must be between 0 and 100."
-            quiz2.isNotBlank() && (q2Val == null || q2Val < 0.0 || q2Val > 100.0) ->
-                "Quiz 2 must be between 0 and 100."
-            assignment.isNotBlank() && (aVal == null || aVal < 0.0 || aVal > 100.0) ->
-                "Assignment marks must be between 0 and 100."
+            quiz1.isNotBlank() && (q1Val == null || q1Val < 0.0 || q1Val > quizMaxMarks) ->
+                "Quiz 1 must be between 0 and ${quizMaxMarks.toInt()}."
+            quiz1Entered && quiz2.isNotBlank() && (q2Val == null || q2Val < 0.0 || q2Val > quizMaxMarks) ->
+                "Quiz 2 must be between 0 and ${quizMaxMarks.toInt()}."
+            assignment.isNotBlank() && (aVal == null || aVal < 0.0 || aVal > assignmentMaxMarks) ->
+                "Assignment marks must be between 0 and ${assignmentMaxMarks.toInt()}."
             else -> null
         }
 
@@ -220,6 +211,7 @@ fun SubjectDetailScreen(
             isMarksError = true
         } else {
             if (!mst1Entered) mst2 = ""
+            if (!quiz1Entered) quiz2 = ""
             viewModel.updateMarks(subject.id, m1Val, m2Val, q1Val, q2Val, aVal)
             marksMessage = "Internal marks saved."
             isMarksError = false
@@ -230,13 +222,12 @@ fun SubjectDetailScreen(
     val submitSlotAction = {
         keyboardController?.hide()
         val targetSlot = editingSlot
-        val ok = if (targetSlot != null) {
+        val error = if (targetSlot != null) {
             viewModel.updateTimetableSlot(
                 existing = targetSlot,
                 dayOfWeek = selectedDay,
                 lectureNumber = selectedLecture,
-                roomLocation = lectureRoom,
-                startMinutesOfDay = slotStartMinutes
+                roomLocation = lectureRoom
             )
         } else {
             viewModel.addLectureSlot(
@@ -244,17 +235,16 @@ fun SubjectDetailScreen(
                 dayOfWeek = selectedDay,
                 lectureNumber = selectedLecture,
                 roomLocation = lectureRoom,
-                isLab = subject.isLab,
-                startMinutesOfDay = slotStartMinutes
+                isLab = subject.isLab
             )
         }
-        if (ok) {
+        if (error == null) {
             val action = if (targetSlot != null) "Updated" else "Added"
             slotStatusMessage = "$action ${DayOfWeek.of(selectedDay).name} • L$selectedLecture"
             isSlotError = false
             if (targetSlot != null) resetSlotForm()
         } else {
-            slotStatusMessage = "Blocked: Check lunch overlap, lab at L5/L8, duplicate lecture, or time clash."
+            slotStatusMessage = error
             isSlotError = true
         }
     }
@@ -384,7 +374,7 @@ fun SubjectDetailScreen(
                                         }
                                         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                             Text(
-                                                text = "With +$bonusLectures Bonus: ${summary.attendedClasses}/${summary.conductedClasses}",
+                                                text = "With +$totalBonusLectures Bonus: ${summary.attendedClasses}/${summary.conductedClasses}",
                                                 style = MaterialTheme.typography.titleSmall,
                                                 fontWeight = FontWeight.SemiBold,
                                                 color = ringColor
@@ -392,6 +382,11 @@ fun SubjectDetailScreen(
                                             Text(
                                                 text = "Without bonus: ${noBonusSummary.attendedClasses}/${noBonusSummary.conductedClasses} (${String.format(Locale.US, "%.1f", noBonusSummary.percentage)}%)",
                                                 style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                            Text(
+                                                text = "Code: ${subject.code.ifBlank { "—" }} • ${subject.credits} credit(s)/wk",
+                                                style = MaterialTheme.typography.labelSmall,
                                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                                             )
                                             if (subject.isLab) {
@@ -404,17 +399,44 @@ fun SubjectDetailScreen(
                                         }
                                     }
 
-                                    // Read-only semester pill (fixes Issue #4 — Odd/Even chips no longer mutate semester!)
+                                    // Bonus breakdown (MST + Tutes per #39)
                                     Surface(
                                         shape = RoundedCornerShape(10.dp),
                                         color = MaterialTheme.colorScheme.surfaceVariant
                                     ) {
-                                        Text(
-                                            text = "Sem ${state.semesterNumber} • ${state.semesterType.name} (+$bonusLectures MST benefit) — change on Home",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
-                                        )
+                                        Column(
+                                            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+                                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                                        ) {
+                                            Text(
+                                                text = "MST Bonus: +$mstBonusLectures (Sem ${state.semesterNumber} • ${state.semesterType.name})",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurface
+                                            )
+                                            if (subject.hasTutes) {
+                                                Text(
+                                                    text = "Tutes Bonus: +$tuteBonusLectures lecture(s) (${subject.tutesAttended}/${subject.tutesConducted} tutes • $tutesPerWeek/wk • 4 tutes = 1 lec)",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.primary
+                                                )
+                                            }
+                                        }
+                                    }
+
+                                    if (subject.hasTutes) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            OutlinedButton(
+                                                onClick = { viewModel.recordTute(subject.id, attended = true) },
+                                                modifier = Modifier.weight(1f).heightIn(min = 48.dp)
+                                            ) { Text("+1 Tute Present") }
+                                            OutlinedButton(
+                                                onClick = { viewModel.recordTute(subject.id, attended = false) },
+                                                modifier = Modifier.weight(1f).heightIn(min = 48.dp)
+                                            ) { Text("+1 Tute Missed") }
+                                        }
                                     }
 
                                     val bunkText = when {
@@ -565,9 +587,10 @@ fun SubjectDetailScreen(
                                                 value = quiz1,
                                                 onValueChange = {
                                                     quiz1 = sanitizeDecimalInput(it)
+                                                    if (quiz1.trim().toDoubleOrNull() == null) quiz2 = ""
                                                     marksMessage = ""
                                                 },
-                                                label = { Text("Quiz 1 (0–100)") },
+                                                label = { Text("Quiz 1 (0–${quizMaxMarks.toInt()})") },
                                                 singleLine = true,
                                                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Next),
                                                 modifier = Modifier.weight(1f)
@@ -575,10 +598,16 @@ fun SubjectDetailScreen(
                                             OutlinedTextField(
                                                 value = quiz2,
                                                 onValueChange = {
-                                                    quiz2 = sanitizeDecimalInput(it)
-                                                    marksMessage = ""
+                                                    if (quiz1Entered) {
+                                                        quiz2 = sanitizeDecimalInput(it)
+                                                        marksMessage = ""
+                                                    }
                                                 },
-                                                label = { Text("Quiz 2 (0–100)") },
+                                                label = { Text("Quiz 2 (0–${quizMaxMarks.toInt()})") },
+                                                enabled = quiz1Entered,
+                                                supportingText = {
+                                                    if (!quiz1Entered) Text("Enter Quiz 1 first", style = MaterialTheme.typography.labelSmall)
+                                                },
                                                 singleLine = true,
                                                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Next),
                                                 modifier = Modifier.weight(1f)
@@ -590,7 +619,7 @@ fun SubjectDetailScreen(
                                                 assignment = sanitizeDecimalInput(it)
                                                 marksMessage = ""
                                             },
-                                            label = { Text("Assignment Marks (0–100)") },
+                                            label = { Text("Assignment Marks (0–${assignmentMaxMarks.toInt()})") },
                                             singleLine = true,
                                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Done),
                                             keyboardActions = KeyboardActions(onDone = { saveMarksAction() }),
@@ -720,8 +749,8 @@ fun SubjectDetailScreen(
                                                     TextButton(
                                                         onClick = {
                                                             val parsed = marksInput.toDoubleOrNull()
-                                                            if (marksInput.isNotBlank() && (parsed == null || parsed < 0.0 || parsed > 100.0)) {
-                                                                onShowMessage("Assignment marks must be 0–100.")
+                                                            if (marksInput.isNotBlank() && (parsed == null || parsed < 0.0 || parsed > assignmentMaxMarks)) {
+                                                                onShowMessage("Assignment marks must be 0–${assignmentMaxMarks.toInt()}.")
                                                                 return@TextButton
                                                             }
                                                             viewModel.upsertAssignment(
@@ -763,6 +792,11 @@ fun SubjectDetailScreen(
                                         color = MaterialTheme.colorScheme.onSurface
                                     )
                                     Text(
+                                        text = "Scheduled: ${subjectSlots.size} / ${subject.credits} lecture(s) per week (based on credits) • $lectureDurationMinutes min each",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                    Text(
                                         text = "Lunch Break: $lunchWindowLabel (between L5 & L6)" +
                                             if (subject.isLab) " • Labs span 2 lectures (not L5/L8)" else "",
                                         style = MaterialTheme.typography.bodySmall,
@@ -781,10 +815,7 @@ fun SubjectDetailScreen(
                                         (1..5).forEach { lec ->
                                             FilterChip(
                                                 selected = selectedLecture == lec,
-                                                onClick = {
-                                                    selectedLecture = lec
-                                                    slotStartMinutes = defaultMinutesForLecture(lec, lunchWindow.second)
-                                                },
+                                                onClick = { selectedLecture = lec },
                                                 label = { Text("L$lec", maxLines = 1) },
                                                 modifier = Modifier.weight(1f)
                                             )
@@ -794,21 +825,26 @@ fun SubjectDetailScreen(
                                         (6..8).forEach { lec ->
                                             FilterChip(
                                                 selected = selectedLecture == lec,
-                                                onClick = {
-                                                    selectedLecture = lec
-                                                    slotStartMinutes = defaultMinutesForLecture(lec, lunchWindow.second)
-                                                },
+                                                onClick = { selectedLecture = lec },
                                                 label = { Text("L$lec", maxLines = 1) },
                                                 modifier = Modifier.weight(1f)
                                             )
                                         }
                                     }
-                                    TimeSelectorField(
-                                        label = "Start Time",
-                                        value = formatSingleTime12Hour(slotStartMinutes, use12Hour),
-                                        onClick = { showSlotTimePicker = true },
+                                    val computedStart = defaultMinutesForLecture(selectedLecture, lunchWindow.second, lectureDurationMinutes)
+                                    val computedDuration = if (subject.isLab) lectureDurationMinutes * 2 else lectureDurationMinutes
+                                    Surface(
+                                        shape = RoundedCornerShape(10.dp),
+                                        color = MaterialTheme.colorScheme.surfaceVariant,
                                         modifier = Modifier.fillMaxWidth()
-                                    )
+                                    ) {
+                                        Text(
+                                            text = "Auto Time: ${formatSlotTimeRange(computedStart, computedDuration, true)} (duration set in Settings)",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.padding(12.dp)
+                                        )
+                                    }
                                     OutlinedTextField(
                                         value = lectureRoom,
                                         onValueChange = { lectureRoom = it },
@@ -860,13 +896,13 @@ fun SubjectDetailScreen(
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text(
                                             text = "${DayOfWeek.of(slot.dayOfWeek).name} • L${slot.lectureNumber}" +
-                                                if (slot.durationMinutes == 110) "–L${slot.lectureNumber + 1}" else "",
+                                                if (subject.isLab || slot.durationMinutes > lectureDurationMinutes + 10) "–L${slot.lectureNumber + 1}" else "",
                                             style = MaterialTheme.typography.bodyMedium,
                                             fontWeight = FontWeight.SemiBold,
                                             color = MaterialTheme.colorScheme.onSurface
                                         )
                                         Text(
-                                            text = "${formatSlotTimeRange(slot.startMinutesOfDay, slot.durationMinutes, use12Hour)} • Room ${slot.roomLocation.ifBlank { "—" }}",
+                                            text = "${formatSlotTimeRange(slot.startMinutesOfDay, slot.durationMinutes, true)} • Room ${slot.roomLocation.ifBlank { "—" }}",
                                             style = MaterialTheme.typography.bodySmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
@@ -877,7 +913,6 @@ fun SubjectDetailScreen(
                                             selectedDay = slot.dayOfWeek
                                             selectedLecture = slot.lectureNumber
                                             lectureRoom = slot.roomLocation
-                                            slotStartMinutes = slot.startMinutesOfDay
                                             slotStatusMessage = "Editing ${DayOfWeek.of(slot.dayOfWeek).name} • L${slot.lectureNumber}"
                                             isSlotError = false
                                         }) {
@@ -966,19 +1001,6 @@ fun SubjectDetailScreen(
         }
     }
 
-    if (showSlotTimePicker) {
-        AppTimePickerDialog(
-            title = "Select Lecture Start Time",
-            initialMinutesOfDay = slotStartMinutes,
-            is24Hour = !use12Hour,
-            onDismiss = { showSlotTimePicker = false },
-            onConfirm = { picked ->
-                slotStartMinutes = picked
-                showSlotTimePicker = false
-            }
-        )
-    }
-
     if (showRetroDatePicker) {
         AppDatePickerDialog(
             initialDate = retroDate,
@@ -1053,7 +1075,7 @@ fun SubjectDetailScreen(
         EditSubjectDialog(
             subject = subject,
             onDismiss = { showEditSubjectDialog = false },
-            onConfirm = { name, code, room, colorHex, targetPct, isLab ->
+            onConfirm = { name, code, room, colorHex, targetPct, isLab, credits, hasTutes ->
                 viewModel.updateSubjectDetails(
                     subjectId = subject.id,
                     name = name,
@@ -1061,7 +1083,9 @@ fun SubjectDetailScreen(
                     roomLocation = room,
                     colorHex = colorHex,
                     targetPercentage = targetPct,
-                    isLab = isLab
+                    isLab = isLab,
+                    credits = credits,
+                    hasTutes = hasTutes
                 )
             }
         )

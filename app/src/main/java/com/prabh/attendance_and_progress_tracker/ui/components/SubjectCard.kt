@@ -154,6 +154,17 @@ fun SubjectCard(
                             overflow = TextOverflow.Ellipsis
                         )
                     }
+                    // Spec #37: Show consecutive lectures needed when below target percentage
+                    if (conducted > 0 && percentage < item.subject.targetPercentage) {
+                        Spacer(modifier = Modifier.height(4.dp))
+                        val needed = item.rawSummary.classesNeededToTarget
+                        Text(
+                            text = "Attend next $needed consecutive lecture(s) for ${item.subject.targetPercentage.toInt()}%",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = statusColor
+                        )
+                    }
                 }
 
                 Spacer(modifier = Modifier.width(12.dp))

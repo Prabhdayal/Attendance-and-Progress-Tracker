@@ -33,20 +33,37 @@ import com.prabh.attendance_and_progress_tracker.ui.theme.SubjectColorPalette
 fun AddSubjectDialog(
     suggestedColorHex: Long = SubjectColorPalette.first(),
     onDismiss: () -> Unit,
-    onConfirm: (name: String, code: String, isLab: Boolean, roomLocation: String, colorHex: Long) -> Unit
+    onConfirm: (
+        name: String,
+        code: String,
+        credits: Int,
+        isLab: Boolean,
+        hasTutes: Boolean,
+        colorHex: Long
+    ) -> Unit
 ) {
     val keyboardController = LocalSoftwareKeyboardController.current
     var name by remember { mutableStateOf("") }
     var code by remember { mutableStateOf("") }
-    var room by remember { mutableStateOf("") }
+    var creditsInput by remember { mutableStateOf("3") }
     var isLab by remember { mutableStateOf(false) }
+    var hasTutes by remember { mutableStateOf(false) }
     var selectedColorHex by remember(suggestedColorHex) { mutableLongStateOf(suggestedColorHex) }
 
+    val parsedCredits = creditsInput.toIntOrNull()
+    val isFormValid = name.isNotBlank() && code.isNotBlank() && parsedCredits != null && parsedCredits in 1..10
+
     val submitSubject = {
-        val trimmedName = name.trim()
-        if (trimmedName.isNotEmpty()) {
+        if (isFormValid) {
             keyboardController?.hide()
-            onConfirm(trimmedName, code.trim(), isLab, room.trim(), selectedColorHex)
+            onConfirm(
+                name.trim(),
+                code.trim(),
+                parsedCredits!!,
+                isLab,
+                hasTutes,
+                selectedColorHex
+            )
             onDismiss()
         }
     }
@@ -71,35 +88,28 @@ fun AddSubjectDialog(
                     onValueChange = { name = it },
                     label = { Text("Subject Name *") },
                     singleLine = true,
-                    keyboardOptions = KeyboardOptions(
-                        keyboardType = KeyboardType.Text,
-                        imeAction = ImeAction.Next
-                    ),
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
                     modifier = Modifier.fillMaxWidth()
                 )
                 OutlinedTextField(
                     value = code,
                     onValueChange = { code = it },
-                    label = { Text("Subject Code (Optional)") },
+                    label = { Text("Subject Code *") },
                     singleLine = true,
-                    keyboardOptions = KeyboardOptions(
-                        keyboardType = KeyboardType.Text,
-                        imeAction = ImeAction.Next
-                    ),
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
                     modifier = Modifier.fillMaxWidth()
                 )
                 OutlinedTextField(
-                    value = room,
-                    onValueChange = { room = it },
-                    label = { Text("Room / Lab (Optional)") },
+                    value = creditsInput,
+                    onValueChange = { raw -> creditsInput = raw.filter(Char::isDigit).take(2) },
+                    label = { Text("Credits (lectures/week, 1–10) *") },
                     singleLine = true,
+                    isError = creditsInput.isNotBlank() && (parsedCredits == null || parsedCredits !in 1..10),
                     keyboardOptions = KeyboardOptions(
-                        keyboardType = KeyboardType.Text,
+                        keyboardType = KeyboardType.Number,
                         imeAction = ImeAction.Done
                     ),
-                    keyboardActions = KeyboardActions(
-                        onDone = { submitSubject() }
-                    ),
+                    keyboardActions = KeyboardActions(onDone = { submitSubject() }),
                     modifier = Modifier.fillMaxWidth()
                 )
 
@@ -123,18 +133,25 @@ fun AddSubjectDialog(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         style = MaterialTheme.typography.bodyMedium
                     )
-                    Switch(
-                        checked = isLab,
-                        onCheckedChange = { isLab = it }
+                    Switch(checked = isLab, onCheckedChange = { isLab = it })
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Has Tutorials (4 Tutes = 1 Lec)",
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        style = MaterialTheme.typography.bodyMedium
                     )
+                    Switch(checked = hasTutes, onCheckedChange = { hasTutes = it })
                 }
             }
         },
         confirmButton = {
-            Button(
-                onClick = submitSubject,
-                enabled = name.isNotBlank()
-            ) {
+            Button(onClick = submitSubject, enabled = isFormValid) {
                 Text("Save")
             }
         },

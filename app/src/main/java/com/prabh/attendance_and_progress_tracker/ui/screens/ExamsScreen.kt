@@ -67,13 +67,16 @@ fun ExamsScreen(
 ) {
     val keyboardController = LocalSoftwareKeyboardController.current
     val state by viewModel.uiState.collectAsState()
-    val lunchWindow by viewModel.lunchWindow.collectAsState()
     val lunchWindowLabel by viewModel.lunchWindowLabel.collectAsState()
-    val use12Hour by viewModel.use12HourClock.collectAsState()
+    val mstDurationMinutes by viewModel.mstDurationMinutes.collectAsState()
+    val mstSlotStarts by viewModel.mstSlotStarts.collectAsState()
 
-    val defaultMstTimeSlot = remember(lunchWindow, use12Hour) {
-        formatLunchWindow(lunchWindow.first, lunchWindow.second, use12Hour)
+    val slotLabels = remember(mstSlotStarts, mstDurationMinutes) {
+        mstSlotStarts.mapIndexed { idx, startMins ->
+            "Slot ${idx + 1} • ${formatSlotTimeRange(startMins, mstDurationMinutes, true)}"
+        }
     }
+    var selectedMstSlotIndex by rememberSaveable { mutableIntStateOf(0) }
 
     var selectedSubjectId by rememberSaveable {
         mutableLongStateOf(state.subjects.firstOrNull()?.subject?.id ?: 0L)
@@ -103,9 +106,7 @@ fun ExamsScreen(
     }
 
     var examDateEpochDay by rememberSaveable { mutableLongStateOf(state.currentDate.plusDays(1).toEpochDay()) }
-    var timeSlotInput by rememberSaveable(defaultMstTimeSlot) {
-        mutableStateOf(editingExam?.timeSlotLabel ?: defaultMstTimeSlot)
-    }
+    val selectedTimeSlotLabel = slotLabels.getOrElse(selectedMstSlotIndex) { slotLabels.firstOrNull().orEmpty() }
     var formMessage by remember { mutableStateOf("") }
     var isFormError by remember { mutableStateOf(false) }
 
@@ -127,7 +128,7 @@ fun ExamsScreen(
                         subjectId = selectedSubjectId,
                         mstNumber = chosenMst,
                         examEpochDay = examDateEpochDay,
-                        timeSlotLabel = timeSlotInput.trim()
+                        timeSlotLabel = selectedTimeSlotLabel
                     )
                 )
             } else {
@@ -135,7 +136,7 @@ fun ExamsScreen(
                     subjectId = selectedSubjectId,
                     mstNumber = chosenMst,
                     examEpochDay = examDateEpochDay,
-                    timeSlotLabel = timeSlotInput
+                    timeSlotLabel = selectedTimeSlotLabel
                 )
             }
             if (ok) {
@@ -145,7 +146,7 @@ fun ExamsScreen(
                 onShowMessage(formMessage)
                 editingExam = null
                 examDateEpochDay = state.currentDate.plusDays(1).toEpochDay()
-                timeSlotInput = defaultMstTimeSlot
+                selectedMstSlotIndex = 0
                 mstNumber = 1
             } else {
                 formMessage = "Duplicate blocked: MST $chosenMst already exists for this subject."
@@ -251,15 +252,21 @@ fun ExamsScreen(
                             modifier = Modifier.fillMaxWidth()
                         )
 
-                        OutlinedTextField(
-                            value = timeSlotInput,
-                            onValueChange = { timeSlotInput = it },
-                            label = { Text("Time Slot") },
-                            singleLine = true,
-                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                            keyboardActions = KeyboardActions(onDone = { saveOrUpdate() }),
-                            modifier = Modifier.fillMaxWidth()
+                        Text(
+                            text = "Select MST Time Slot (configured in Settings)",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            slotLabels.forEachIndexed { idx, label ->
+                                FilterChip(
+                                    selected = selectedMstSlotIndex == idx,
+                                    onClick = { selectedMstSlotIndex = idx },
+                                    label = { Text(label) },
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                            }
+                        }
 
                         if (formMessage.isNotEmpty()) {
                             Text(
@@ -278,7 +285,7 @@ fun ExamsScreen(
                                     onClick = {
                                         editingExam = null
                                         examDateEpochDay = state.currentDate.plusDays(1).toEpochDay()
-                                        timeSlotInput = defaultMstTimeSlot
+                                        selectedMstSlotIndex = 0
                                         mstNumber = 1
                                         formMessage = ""
                                     },
@@ -363,7 +370,8 @@ fun ExamsScreen(
                                         selectedSubjectId = exam.subjectId
                                         mstNumber = exam.mstNumber
                                         examDateEpochDay = exam.examEpochDay
-                                        timeSlotInput = exam.timeSlotLabel
+                                        val matchIdx = slotLabels.indexOfFirst { it == exam.timeSlotLabel }
+                                        selectedMstSlotIndex = if (matchIdx >= 0) matchIdx else 0
                                         editingExam = exam
                                         formMessage = ""
                                     },
@@ -411,7 +419,7 @@ fun ExamsScreen(
                         if (editingExam?.id == exam.id) {
                             editingExam = null
                             examDateEpochDay = state.currentDate.plusDays(1).toEpochDay()
-                            timeSlotInput = defaultMstTimeSlot
+                            selectedMstSlotIndex = 0
                             mstNumber = 1
                         }
                         examToDelete = null

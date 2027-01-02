@@ -37,15 +37,22 @@ fun EditSubjectDialog(
         roomLocation: String,
         colorHex: Long,
         targetPercentage: Double,
-        isLab: Boolean
+        isLab: Boolean,
+        credits: Int,
+        hasTutes: Boolean
     ) -> Unit
 ) {
     var name by remember(subject.id) { mutableStateOf(subject.name) }
     var code by remember(subject.id) { mutableStateOf(subject.code) }
     var room by remember(subject.id) { mutableStateOf(subject.roomLocation) }
+    var creditsInput by remember(subject.id) { mutableStateOf(subject.credits.toString()) }
     var target by remember(subject.id) { mutableStateOf(subject.targetPercentage.toString()) }
     var isLab by remember(subject.id) { mutableStateOf(subject.isLab) }
+    var hasTutes by remember(subject.id) { mutableStateOf(subject.hasTutes) }
     var selectedColorHex by remember(subject.id) { mutableLongStateOf(subject.colorHex) }
+
+    val parsedCredits = creditsInput.toIntOrNull()
+    val isFormValid = name.isNotBlank() && code.isNotBlank() && parsedCredits != null && parsedCredits in 1..10
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -73,9 +80,18 @@ fun EditSubjectDialog(
                 OutlinedTextField(
                     value = code,
                     onValueChange = { code = it },
-                    label = { Text("Subject Code") },
+                    label = { Text("Subject Code *") },
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = creditsInput,
+                    onValueChange = { raw -> creditsInput = raw.filter(Char::isDigit).take(2) },
+                    label = { Text("Credits (lectures/week, 1–10) *") },
+                    singleLine = true,
+                    isError = creditsInput.isNotBlank() && (parsedCredits == null || parsedCredits !in 1..10),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     modifier = Modifier.fillMaxWidth()
                 )
                 OutlinedTextField(
@@ -115,24 +131,41 @@ fun EditSubjectDialog(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         style = MaterialTheme.typography.bodyMedium
                     )
-                    Switch(
-                        checked = isLab,
-                        onCheckedChange = { isLab = it }
+                    Switch(checked = isLab, onCheckedChange = { isLab = it })
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Has Tutorials (4 Tutes = 1 Lec)",
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        style = MaterialTheme.typography.bodyMedium
                     )
+                    Switch(checked = hasTutes, onCheckedChange = { hasTutes = it })
                 }
             }
         },
         confirmButton = {
             Button(
-                enabled = name.isNotBlank(),
+                enabled = isFormValid,
                 onClick = {
                     val parsedTarget = target.toDoubleOrNull()?.coerceIn(1.0, 100.0) ?: 75.0
-                    onConfirm(name.trim(), code.trim(), room.trim(), selectedColorHex, parsedTarget, isLab)
+                    onConfirm(
+                        name.trim(),
+                        code.trim(),
+                        room.trim(),
+                        selectedColorHex,
+                        parsedTarget,
+                        isLab,
+                        parsedCredits!!,
+                        hasTutes
+                    )
                     onDismiss()
                 }
-            ) {
-                Text("Save")
-            }
+            ) { Text("Save") }
         },
         dismissButton = {
             TextButton(onClick = onDismiss) {

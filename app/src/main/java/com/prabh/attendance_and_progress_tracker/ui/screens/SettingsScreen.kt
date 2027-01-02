@@ -67,7 +67,10 @@ private enum class SettingsPickerTarget {
     CHECK_IN_TIME,
     MST_REMINDER_TIME,
     LAB_REMINDER_TIME,
-    ASSIGNMENT_REMINDER_TIME
+    ASSIGNMENT_REMINDER_TIME,
+    MST_SLOT_1,
+    MST_SLOT_2,
+    MST_SLOT_3
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -96,6 +99,12 @@ fun SettingsScreen(
     val assignmentLeadFirst by viewModel.assignmentLeadDaysFirst.collectAsState()
     val assignmentLeadSecond by viewModel.assignmentLeadDaysSecond.collectAsState()
     val mstMaxMarks by viewModel.mstMaxMarks.collectAsState()
+    val quizMaxMarks by viewModel.quizMaxMarks.collectAsState()
+    val assignmentMaxMarks by viewModel.assignmentMaxMarks.collectAsState()
+    val lectureDurationMinutes by viewModel.lectureDurationMinutes.collectAsState()
+    val mstDurationMinutes by viewModel.mstDurationMinutes.collectAsState()
+    val mstSlotStarts by viewModel.mstSlotStarts.collectAsState()
+    val tutesPerWeek by viewModel.tutesPerWeek.collectAsState()
 
     var activePickerTarget by remember { mutableStateOf<SettingsPickerTarget?>(null) }
     var pendingLunchStart by remember(lunchWindow) { mutableIntStateOf(lunchWindow.first) }
@@ -109,6 +118,11 @@ fun SettingsScreen(
     var leadFirstInput by rememberSaveable(assignmentLeadFirst) { mutableStateOf(assignmentLeadFirst.toString()) }
     var leadSecondInput by rememberSaveable(assignmentLeadSecond) { mutableStateOf(assignmentLeadSecond.toString()) }
     var mstMaxInput by rememberSaveable(mstMaxMarks) { mutableStateOf(mstMaxMarks.toInt().toString()) }
+    var quizMaxInput by rememberSaveable(quizMaxMarks) { mutableStateOf(quizMaxMarks.toInt().toString()) }
+    var assignmentMaxInput by rememberSaveable(assignmentMaxMarks) { mutableStateOf(assignmentMaxMarks.toInt().toString()) }
+    var lectureDurationInput by rememberSaveable(lectureDurationMinutes) { mutableStateOf(lectureDurationMinutes.toString()) }
+    var mstDurationInput by rememberSaveable(mstDurationMinutes) { mutableStateOf(mstDurationMinutes.toString()) }
+    var tutesPerWeekInput by rememberSaveable(tutesPerWeek) { mutableStateOf(tutesPerWeek.toString()) }
 
     var statusText by remember { mutableStateOf("") }
     var isStatusError by remember { mutableStateOf(false) }
@@ -213,7 +227,7 @@ fun SettingsScreen(
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         Text(
-                            text = "Appearance & Clock",
+                            text = "Appearance",
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.SemiBold,
                             color = MaterialTheme.colorScheme.onSurface
@@ -231,21 +245,11 @@ fun SettingsScreen(
                                 )
                             }
                         }
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = "Use 12-hour AM/PM clock",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                            Switch(
-                                checked = use12Hour,
-                                onCheckedChange = { viewModel.setUse12HourClock(it) }
-                            )
-                        }
+                        Text(
+                            text = "Clock format is locked to 12-hour AM/PM.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                         OutlinedButton(
                             onClick = {
                                 viewModel.assignUniqueColorsToSubjects()
@@ -255,6 +259,127 @@ fun SettingsScreen(
                         ) {
                             Text("Re-assign Unique Subject Dot Colors")
                         }
+                    }
+                }
+            }
+
+            // --- Academic Settings (#23, #25, #27, #28, #39) ---
+            item {
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(16.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+                ) {
+                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text(
+                            text = "Academic & Marks Settings",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = "4 attended tutes = 1 full lecture bonus",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedTextField(
+                                value = lectureDurationInput,
+                                onValueChange = { raw -> lectureDurationInput = raw.filter(Char::isDigit).take(3) },
+                                label = { Text("Lecture (min)") },
+                                singleLine = true,
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                modifier = Modifier.weight(1f)
+                            )
+                            OutlinedTextField(
+                                value = tutesPerWeekInput,
+                                onValueChange = { raw -> tutesPerWeekInput = raw.filter(Char::isDigit).take(2) },
+                                label = { Text("Tutes / week") },
+                                singleLine = true,
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedTextField(
+                                value = mstMaxInput,
+                                onValueChange = { raw -> mstMaxInput = raw.filter(Char::isDigit).take(3) },
+                                label = { Text("MST Max") },
+                                singleLine = true,
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                modifier = Modifier.weight(1f)
+                            )
+                            OutlinedTextField(
+                                value = quizMaxInput,
+                                onValueChange = { raw -> quizMaxInput = raw.filter(Char::isDigit).take(3) },
+                                label = { Text("Quiz Max") },
+                                singleLine = true,
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                modifier = Modifier.weight(1f)
+                            )
+                            OutlinedTextField(
+                                value = assignmentMaxInput,
+                                onValueChange = { raw -> assignmentMaxInput = raw.filter(Char::isDigit).take(3) },
+                                label = { Text("Assign Max") },
+                                singleLine = true,
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+
+                        OutlinedTextField(
+                            value = mstDurationInput,
+                            onValueChange = { raw -> mstDurationInput = raw.filter(Char::isDigit).take(3) },
+                            label = { Text("MST Exam Duration (minutes, e.g. 90 = 1h 30m)") },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+
+                        Text(
+                            text = "MST Exam Time Slots",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        val s1 = mstSlotStarts.getOrElse(0) { AppPreferences.DEFAULT_MST_SLOT_STARTS[0] }
+                        val s2 = mstSlotStarts.getOrElse(1) { AppPreferences.DEFAULT_MST_SLOT_STARTS[1] }
+                        val s3 = mstSlotStarts.getOrElse(2) { AppPreferences.DEFAULT_MST_SLOT_STARTS[2] }
+                        TimeSelectorField(
+                            label = "Slot 1 (${formatSlotTimeRange(s1, mstDurationMinutes, true)})",
+                            value = formatSingleTime12Hour(s1, true),
+                            onClick = { activePickerTarget = SettingsPickerTarget.MST_SLOT_1 }
+                        )
+                        TimeSelectorField(
+                            label = "Slot 2 (${formatSlotTimeRange(s2, mstDurationMinutes, true)})",
+                            value = formatSingleTime12Hour(s2, true),
+                            onClick = { activePickerTarget = SettingsPickerTarget.MST_SLOT_2 }
+                        )
+                        TimeSelectorField(
+                            label = "Slot 3 (${formatSlotTimeRange(s3, mstDurationMinutes, true)})",
+                            value = formatSingleTime12Hour(s3, true),
+                            onClick = { activePickerTarget = SettingsPickerTarget.MST_SLOT_3 }
+                        )
+
+                        Button(
+                            onClick = {
+                                val lecDur = lectureDurationInput.toIntOrNull()?.coerceIn(20, 180) ?: 55
+                                val tutes = tutesPerWeekInput.toIntOrNull()?.coerceIn(0, 10) ?: 1
+                                val mstMax = mstMaxInput.toDoubleOrNull()?.coerceIn(1.0, 200.0) ?: 20.0
+                                val quizMax = quizMaxInput.toDoubleOrNull()?.coerceIn(1.0, 200.0) ?: 10.0
+                                val assignMax = assignmentMaxInput.toDoubleOrNull()?.coerceIn(1.0, 200.0) ?: 10.0
+                                val mstDur = mstDurationInput.toIntOrNull()?.coerceIn(30, 240) ?: 90
+                                viewModel.setLectureDurationMinutes(lecDur)
+                                viewModel.setTutesPerWeek(tutes)
+                                viewModel.setMstMaxMarks(mstMax)
+                                viewModel.setQuizMaxMarks(quizMax)
+                                viewModel.setAssignmentMaxMarks(assignMax)
+                                viewModel.setMstDurationMinutes(mstDur)
+                                onShowMessage("Saved academic & MST settings.")
+                            },
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                        ) { Text("Save Academic Settings") }
                     }
                 }
             }
@@ -455,24 +580,6 @@ fun SettingsScreen(
                                 modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
                             ) { Text("Save Lead Days") }
                         }
-                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                            OutlinedTextField(
-                                value = mstMaxInput,
-                                onValueChange = { raw -> mstMaxInput = raw.filter(Char::isDigit).take(3) },
-                                label = { Text("MST Max Marks") },
-                                singleLine = true,
-                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                                modifier = Modifier.weight(1f)
-                            )
-                            Button(
-                                onClick = {
-                                    val parsed = mstMaxInput.toDoubleOrNull()?.coerceIn(1.0, 200.0) ?: 20.0
-                                    viewModel.setMstMaxMarks(parsed)
-                                    onShowMessage("Updated MST max marks to ${parsed.toInt()}.")
-                                },
-                                modifier = Modifier.heightIn(min = 48.dp)
-                            ) { Text("Save") }
-                        }
                     }
                 }
             }
@@ -517,6 +624,9 @@ fun SettingsScreen(
             SettingsPickerTarget.MST_REMINDER_TIME -> mstReminderTimeMins
             SettingsPickerTarget.LAB_REMINDER_TIME -> labReminderTimeMins
             SettingsPickerTarget.ASSIGNMENT_REMINDER_TIME -> assignmentReminderTimeMins
+            SettingsPickerTarget.MST_SLOT_1 -> mstSlotStarts.getOrElse(0) { AppPreferences.DEFAULT_MST_SLOT_STARTS[0] }
+            SettingsPickerTarget.MST_SLOT_2 -> mstSlotStarts.getOrElse(1) { AppPreferences.DEFAULT_MST_SLOT_STARTS[1] }
+            SettingsPickerTarget.MST_SLOT_3 -> mstSlotStarts.getOrElse(2) { AppPreferences.DEFAULT_MST_SLOT_STARTS[2] }
         }
         val title = when (target) {
             SettingsPickerTarget.LUNCH_START -> "Select Lunch Start"
@@ -525,11 +635,14 @@ fun SettingsScreen(
             SettingsPickerTarget.MST_REMINDER_TIME -> "Select MST Eve Time"
             SettingsPickerTarget.LAB_REMINDER_TIME -> "Select Lab Eve Time"
             SettingsPickerTarget.ASSIGNMENT_REMINDER_TIME -> "Select Assignment Reminder Time"
+            SettingsPickerTarget.MST_SLOT_1 -> "Select MST Slot 1 Start"
+            SettingsPickerTarget.MST_SLOT_2 -> "Select MST Slot 2 Start"
+            SettingsPickerTarget.MST_SLOT_3 -> "Select MST Slot 3 Start"
         }
         AppTimePickerDialog(
             title = title,
             initialMinutesOfDay = initial,
-            is24Hour = !use12Hour,
+            is24Hour = false,
             onDismiss = { activePickerTarget = null },
             onConfirm = { picked ->
                 when (target) {
@@ -539,6 +652,9 @@ fun SettingsScreen(
                     SettingsPickerTarget.MST_REMINDER_TIME -> viewModel.setMstReminderTimeMinutes(picked)
                     SettingsPickerTarget.LAB_REMINDER_TIME -> viewModel.setLabReminderTimeMinutes(picked)
                     SettingsPickerTarget.ASSIGNMENT_REMINDER_TIME -> viewModel.setAssignmentReminderTimeMinutes(picked)
+                    SettingsPickerTarget.MST_SLOT_1 -> viewModel.setMstSlotStart(0, picked)
+                    SettingsPickerTarget.MST_SLOT_2 -> viewModel.setMstSlotStart(1, picked)
+                    SettingsPickerTarget.MST_SLOT_3 -> viewModel.setMstSlotStart(2, picked)
                 }
                 lunchError = null
                 checkInError = null

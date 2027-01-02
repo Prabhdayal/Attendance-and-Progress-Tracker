@@ -112,11 +112,6 @@ fun DashboardScreen(
         overallSummary.percentage >= warningThreshold -> statusColors.warning
         else -> statusColors.danger
     }
-    val overallTip = when {
-        overallSummary.conductedClasses == 0 -> "Log your first class to track progress."
-        overallSummary.percentage >= targetThreshold -> "You can miss ${overallSummary.safeBunkClasses} class(es)."
-        else -> "Attend the next ${overallSummary.classesNeededToTarget} class(es)."
-    }
 
     val isTodayHoliday = remember(state.holidays, todayEpochDay) {
         state.holidays.any { it.epochDay == todayEpochDay }
@@ -226,12 +221,6 @@ fun DashboardScreen(
                                     color = MaterialTheme.colorScheme.onSurface
                                 )
                                 Text(
-                                    text = overallTip,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    fontWeight = FontWeight.Medium,
-                                    color = overallColor
-                                )
-                                Text(
                                     text = "Target: ${String.format(Locale.US, "%.1f", targetThreshold)}% • ${state.subjects.size} subject(s)",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -251,6 +240,137 @@ fun DashboardScreen(
                                 color = MaterialTheme.colorScheme.onSurface,
                                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
                             )
+                        }
+                    }
+                }
+            }
+
+            // --- #29 MST Progress Tracker (under Overall Attendance, above Today's Classes) ---
+            if (mstTrackedItems.isNotEmpty()) {
+                item {
+                    Card(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(16.dp),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "MST Progress Tracker",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Text(
+                                    text = "Out of ${String.format(Locale.US, "%.0f", mstMaxMarks)}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+
+                            mstTrackedItems.forEach { item ->
+                                val s = item.subject
+                                val m1 = s.mst1Marks ?: 0.0
+                                val m2 = s.mst2Marks
+                                val m1Ratio = (m1 / mstMaxMarks).toFloat().coerceIn(0f, 1f)
+                                val m1Color = when {
+                                    m1Ratio >= 0.75f -> statusColors.safe
+                                    m1Ratio >= 0.50f -> statusColors.warning
+                                    else -> statusColors.danger
+                                }
+
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable { onSubjectClick(s.id) },
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(8.dp)
+                                                    .clip(CircleShape)
+                                                    .background(Color(s.colorHex))
+                                            )
+                                            Text(
+                                                text = s.name,
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = MaterialTheme.colorScheme.onSurface
+                                            )
+                                        }
+                                        if (m2 != null) {
+                                            val avg = (m1 + m2) / 2.0
+                                            val avgRatio = (avg / mstMaxMarks).toFloat().coerceIn(0f, 1f)
+                                            val avgColor = when {
+                                                avgRatio >= 0.75f -> statusColors.safe
+                                                avgRatio >= 0.50f -> statusColors.warning
+                                                else -> statusColors.danger
+                                            }
+                                            Text(
+                                                text = "Avg: ${String.format(Locale.US, "%.1f", avg)}",
+                                                style = MaterialTheme.typography.labelMedium,
+                                                fontWeight = FontWeight.Bold,
+                                                color = avgColor
+                                            )
+                                        }
+                                    }
+
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Text("MST 1", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        LinearProgressIndicator(
+                                            progress = { m1Ratio },
+                                            color = m1Color,
+                                            trackColor = MaterialTheme.colorScheme.surfaceVariant,
+                                            modifier = Modifier.weight(1f).height(8.dp).clip(RoundedCornerShape(4.dp))
+                                        )
+                                        Text(String.format(Locale.US, "%.1f", m1), style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, color = m1Color)
+                                    }
+
+                                    if (m2 != null) {
+                                        val m2Ratio = (m2 / mstMaxMarks).toFloat().coerceIn(0f, 1f)
+                                        val m2Color = when {
+                                            m2Ratio >= 0.75f -> statusColors.safe
+                                            m2Ratio >= 0.50f -> statusColors.warning
+                                            else -> statusColors.danger
+                                        }
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            Text("MST 2", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                            LinearProgressIndicator(
+                                                progress = { m2Ratio },
+                                                color = m2Color,
+                                                trackColor = MaterialTheme.colorScheme.surfaceVariant,
+                                                modifier = Modifier.weight(1f).height(8.dp).clip(RoundedCornerShape(4.dp))
+                                            )
+                                            Text(String.format(Locale.US, "%.1f", m2), style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, color = m2Color)
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -388,139 +508,6 @@ fun DashboardScreen(
                     )
                 }
             }
-
-            // --- Bottom MST 1 / MST 2 / Average Progress Tracker ---
-            if (mstTrackedItems.isNotEmpty()) {
-                item {
-                    Card(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(top = 4.dp),
-                        shape = RoundedCornerShape(16.dp),
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(16.dp),
-                            verticalArrangement = Arrangement.spacedBy(12.dp)
-                        ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(
-                                    text = "MST Progress Tracker",
-                                    style = MaterialTheme.typography.titleMedium,
-                                    fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.onSurface
-                                )
-                                Text(
-                                    text = "Out of ${String.format(Locale.US, "%.0f", mstMaxMarks)}",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-
-                            mstTrackedItems.forEach { item ->
-                                val s = item.subject
-                                val m1 = s.mst1Marks ?: 0.0
-                                val m2 = s.mst2Marks
-                                val m1Ratio = (m1 / mstMaxMarks).toFloat().coerceIn(0f, 1f)
-                                val m1Color = when {
-                                    m1Ratio >= 0.75f -> statusColors.safe
-                                    m1Ratio >= 0.50f -> statusColors.warning
-                                    else -> statusColors.danger
-                                }
-
-                                Column(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clickable { onSubjectClick(s.id) },
-                                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                        ) {
-                                            Box(
-                                                modifier = Modifier
-                                                    .size(8.dp)
-                                                    .clip(CircleShape)
-                                                    .background(Color(s.colorHex))
-                                            )
-                                            Text(
-                                                text = s.name,
-                                                style = MaterialTheme.typography.bodyMedium,
-                                                fontWeight = FontWeight.SemiBold,
-                                                color = MaterialTheme.colorScheme.onSurface
-                                            )
-                                        }
-                                        if (m2 != null) {
-                                            val avg = (m1 + m2) / 2.0
-                                            val avgRatio = (avg / mstMaxMarks).toFloat().coerceIn(0f, 1f)
-                                            val avgColor = when {
-                                                avgRatio >= 0.75f -> statusColors.safe
-                                                avgRatio >= 0.50f -> statusColors.warning
-                                                else -> statusColors.danger
-                                            }
-                                            Text(
-                                                text = "Avg: ${String.format(Locale.US, "%.1f", avg)}",
-                                                style = MaterialTheme.typography.labelMedium,
-                                                fontWeight = FontWeight.Bold,
-                                                color = avgColor
-                                            )
-                                        }
-                                    }
-
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                    ) {
-                                        Text("MST 1", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                        LinearProgressIndicator(
-                                            progress = { m1Ratio },
-                                            color = m1Color,
-                                            trackColor = MaterialTheme.colorScheme.surfaceVariant,
-                                            modifier = Modifier.weight(1f).height(8.dp).clip(RoundedCornerShape(4.dp))
-                                        )
-                                        Text(String.format(Locale.US, "%.1f", m1), style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, color = m1Color)
-                                    }
-
-                                    if (m2 != null) {
-                                        val m2Ratio = (m2 / mstMaxMarks).toFloat().coerceIn(0f, 1f)
-                                        val m2Color = when {
-                                            m2Ratio >= 0.75f -> statusColors.safe
-                                            m2Ratio >= 0.50f -> statusColors.warning
-                                            else -> statusColors.danger
-                                        }
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                        ) {
-                                            Text("MST 2", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                            LinearProgressIndicator(
-                                                progress = { m2Ratio },
-                                                color = m2Color,
-                                                trackColor = MaterialTheme.colorScheme.surfaceVariant,
-                                                modifier = Modifier.weight(1f).height(8.dp).clip(RoundedCornerShape(4.dp))
-                                            )
-                                            Text(String.format(Locale.US, "%.1f", m2), style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, color = m2Color)
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
         }
     }
 
@@ -573,12 +560,14 @@ fun DashboardScreen(
         AddSubjectDialog(
             suggestedColorHex = suggestedNewSubjectColor,
             onDismiss = { showAddDialog = false },
-            onConfirm = { name, code, isLab, roomLocation, colorHex ->
+            onConfirm = { name, code, credits, isLab, hasTutes, colorHex ->
                 viewModel.addSubject(
                     name = name,
                     code = code,
-                    roomLocation = roomLocation,
+                    roomLocation = "",
                     isLab = isLab,
+                    credits = credits,
+                    hasTutes = hasTutes,
                     colorHex = colorHex
                 )
             }

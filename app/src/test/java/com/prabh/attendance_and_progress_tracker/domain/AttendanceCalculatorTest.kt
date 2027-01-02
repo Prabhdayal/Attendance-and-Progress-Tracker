@@ -170,6 +170,31 @@ class AttendanceCalculatorTest {
     }
 
     @Test
+    fun testTuteBonus_fourTutesEqualOneLecture() {
+        assertEquals(0, AttendanceCalculator.tuteBonusLectures(0))
+        assertEquals(0, AttendanceCalculator.tuteBonusLectures(3))
+        assertEquals(1, AttendanceCalculator.tuteBonusLectures(4))
+        assertEquals(2, AttendanceCalculator.tuteBonusLectures(9))
+
+        val logs = listOf(
+            AttendanceLogEntity(subjectId = 1, epochDay = 1, status = AttendanceStatus.PRESENT),
+            AttendanceLogEntity(subjectId = 1, epochDay = 2, status = AttendanceStatus.ABSENT)
+        )
+        val summary = AttendanceCalculator.calculateAttendance(
+            logs = logs,
+            targetPercentage = 75.0,
+            semesterType = SemesterType.ODD,
+            applyMstBenefits = true,
+            classWeight = 1,
+            extraBonusLectures = AttendanceCalculator.tuteBonusLectures(8) // +2
+        )
+        // 1 present + 4 MST + 2 tutes = 7; 2 conducted + 4 MST + 2 tutes = 8
+        assertEquals(7, summary.attendedClasses)
+        assertEquals(8, summary.conductedClasses)
+        assertEquals(87.5, summary.percentage, 0.001)
+    }
+
+    @Test
     fun testCalculateAttendance_hundredPercentTargetDoesNotProduceNaNOrInfinity() {
         val logs = listOf(
             AttendanceLogEntity(subjectId = 1, epochDay = 1, status = AttendanceStatus.PRESENT),
