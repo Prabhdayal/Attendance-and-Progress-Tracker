@@ -26,9 +26,6 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.prabh.attendance_and_progress_tracker.data.local.SubjectEntity
-import com.prabh.attendance_and_progress_tracker.ui.theme.SurfaceDark
-import com.prabh.attendance_and_progress_tracker.ui.theme.TextPrimaryDark
-import com.prabh.attendance_and_progress_tracker.ui.theme.TextSecondaryDark
 
 @Composable
 fun EditSubjectDialog(
@@ -52,11 +49,11 @@ fun EditSubjectDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        containerColor = SurfaceDark,
+        containerColor = MaterialTheme.colorScheme.surface,
         title = {
             Text(
                 text = "Edit Subject",
-                color = TextPrimaryDark,
+                color = MaterialTheme.colorScheme.onSurface,
                 style = MaterialTheme.typography.titleLarge
             )
         },
@@ -101,7 +98,7 @@ fun EditSubjectDialog(
                 Text(
                     text = "Subject Dot Color",
                     style = MaterialTheme.typography.labelMedium,
-                    color = TextSecondaryDark
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 SubjectColorPicker(
                     selectedColorHex = selectedColorHex,
@@ -115,7 +112,7 @@ fun EditSubjectDialog(
                 ) {
                     Text(
                         text = "Lab Subject (2 Lectures)",
-                        color = TextSecondaryDark,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                         style = MaterialTheme.typography.bodyMedium
                     )
                     Switch(
@@ -139,7 +136,7 @@ fun EditSubjectDialog(
         },
         dismissButton = {
             TextButton(onClick = onDismiss) {
-                Text("Cancel", color = TextSecondaryDark)
+                Text("Cancel", color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
     )

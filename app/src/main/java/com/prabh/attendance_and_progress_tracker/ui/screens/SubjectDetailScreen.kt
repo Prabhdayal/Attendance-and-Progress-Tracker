@@ -1,5 +1,6 @@
 package com.prabh.attendance_and_progress_tracker.ui.screens
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -10,6 +11,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -29,6 +31,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -36,7 +39,10 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.PrimaryTabRow
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -45,8 +51,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -62,19 +70,18 @@ import com.prabh.attendance_and_progress_tracker.data.local.AttendanceStatus
 import com.prabh.attendance_and_progress_tracker.data.local.TimetableEntity
 import com.prabh.attendance_and_progress_tracker.domain.AttendanceCalculator
 import com.prabh.attendance_and_progress_tracker.domain.SemesterType
+import com.prabh.attendance_and_progress_tracker.ui.components.AppDatePickerDialog
+import com.prabh.attendance_and_progress_tracker.ui.components.AppTimePickerDialog
+import com.prabh.attendance_and_progress_tracker.ui.components.DateSelectorField
 import com.prabh.attendance_and_progress_tracker.ui.components.EditSubjectDialog
-import com.prabh.attendance_and_progress_tracker.ui.theme.BackgroundDark
-import com.prabh.attendance_and_progress_tracker.ui.theme.DangerRed
-import com.prabh.attendance_and_progress_tracker.ui.theme.SafeGreen
-import com.prabh.attendance_and_progress_tracker.ui.theme.SurfaceDark
-import com.prabh.attendance_and_progress_tracker.ui.theme.SurfaceElevatedDark
-import com.prabh.attendance_and_progress_tracker.ui.theme.TextPrimaryDark
-import com.prabh.attendance_and_progress_tracker.ui.theme.TextSecondaryDark
+import com.prabh.attendance_and_progress_tracker.ui.components.TimeSelectorField
+import com.prabh.attendance_and_progress_tracker.ui.theme.AppTheme
 import com.prabh.attendance_and_progress_tracker.viewmodel.AttendanceViewModel
 import java.time.DayOfWeek
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import java.util.Locale
+import kotlin.math.roundToInt
 
 private fun sanitizeDecimalInput(raw: String): String = buildString {
     var hasDot = false
@@ -94,92 +101,88 @@ private fun sanitizeDecimalInput(raw: String): String = buildString {
 fun SubjectDetailScreen(
     subjectId: Long,
     viewModel: AttendanceViewModel,
-    onBack: () -> Unit
+    onBack: () -> Unit,
+    onShowMessage: (String) -> Unit = {}
 ) {
+    val statusColors = AppTheme.status
     val keyboardController = LocalSoftwareKeyboardController.current
     val state by viewModel.uiState.collectAsState()
+    val use12Hour by viewModel.use12HourClock.collectAsState()
+    val lunchWindow by viewModel.lunchWindow.collectAsState()
+    val lunchWindowLabel by viewModel.lunchWindowLabel.collectAsState()
+    val mstMaxMarks by viewModel.mstMaxMarks.collectAsState()
+
     val item = state.subjects.firstOrNull { it.subject.id == subjectId } ?: return
     val subject = item.subject
-    val subjectLogs = state.allLogs.filter { it.subjectId == subjectId }
-    val subjectSlots = state.timetableSlots
-        .filter { it.subjectId == subjectId }
-        .sortedWith(compareBy({ it.dayOfWeek }, { it.lectureNumber }, { it.startMinutesOfDay }))
+    val classWeight = if (subject.isLab) 2 else 1
+    val subjectLogs = remember(state.allLogs, subjectId) {
+        state.allLogs.filter { it.subjectId == subjectId }
+    }
+    val subjectSlots = remember(state.timetableSlots, subjectId) {
+        state.timetableSlots
+            .filter { it.subjectId == subjectId }
+            .sortedWith(compareBy({ it.dayOfWeek }, { it.lectureNumber }, { it.startMinutesOfDay }))
+    }
+    val subjectAssignments = remember(state.allAssignments, subjectId) {
+        (1..4).map { num ->
+            state.allAssignments.firstOrNull { it.subjectId == subjectId && it.assignmentNumber == num }
+                ?: AssignmentEntity(subjectId = subjectId, assignmentNumber = num)
+        }
+    }
 
     val summary = item.summary
     val bonusLectures = if (state.semesterType == SemesterType.EVEN) 6 else 4
     val targetPercent = subject.targetPercentage
-
-    val noBonusSummary = remember(subjectLogs, targetPercent, state.semesterType) {
+    val noBonusSummary = remember(subjectLogs, targetPercent, state.semesterType, classWeight) {
         AttendanceCalculator.calculateAttendance(
             logs = subjectLogs,
             targetPercentage = targetPercent,
             semesterType = state.semesterType,
-            applyMstBenefits = false
+            applyMstBenefits = false,
+            classWeight = classWeight
         )
     }
 
-    val bunkStatusText = when {
-        summary.conductedClasses == 0 -> "No classes conducted yet."
-        summary.percentage >= targetPercent ->
-            "Safe to bunk ${summary.safeBunkClasses} lecture(s) while staying >= $targetPercent%."
+    val tabTitles = remember { listOf("Overview", "Marks", "Schedule", "History") }
+    var selectedTab by rememberSaveable(subjectId) { mutableIntStateOf(0) }
 
-        else ->
-            "Attend next ${summary.classesNeededToTarget} lecture(s) in a row to reach $targetPercent%."
-    }
-
-    val rawBunkText = when {
-        noBonusSummary.conductedClasses == 0 -> "No-bonus: no classes logged yet."
-        noBonusSummary.percentage >= targetPercent ->
-            "No-bonus: safe to bunk ${noBonusSummary.safeBunkClasses} lecture(s)."
-
-        else ->
-            "No-bonus: need ${noBonusSummary.classesNeededToTarget} consecutive lecture(s)."
-    }
-
-    var mst1 by remember(subject.id) { mutableStateOf(subject.mst1Marks?.toString() ?: "") }
-    var mst2 by remember(subject.id) { mutableStateOf(subject.mst2Marks?.toString() ?: "") }
-    var quiz1 by remember(subject.id) { mutableStateOf(subject.quiz1Marks?.toString() ?: "") }
-    var quiz2 by remember(subject.id) { mutableStateOf(subject.quiz2Marks?.toString() ?: "") }
-    var assignment by remember(subject.id) {
-        mutableStateOf(
-            subject.assignmentMarks?.toString() ?: ""
-        )
-    }
-    var marksSavedMessage by remember { mutableStateOf("") }
-
-    val use12Hour by viewModel.use12HourClock.collectAsState()
-    val lunchWindow by viewModel.lunchWindow.collectAsState()
-    val lunchWindowLabel by viewModel.lunchWindowLabel.collectAsState()
-    var isPm by remember { mutableStateOf(false) }
-    var selectedDay by remember { mutableIntStateOf(1) } // 1 = Mon .. 5 = Fri
-    val initialSlotTime = remember(subject.id, use12Hour, lunchWindow.second) {
-        splitMinutesToFields(defaultMinutesForLecture(1, lunchWindow.second), use12Hour)
-    }
-    var startHour by remember(subject.id) { mutableStateOf(initialSlotTime.first) }
-    var startMinute by remember(subject.id) { mutableStateOf(initialSlotTime.second) }
-    var slotStatusMessage by remember { mutableStateOf("") }
-
-    var selectedLecture by remember(subject.id) { mutableIntStateOf(1) }
-    var lectureRoom by remember(subject.id) { mutableStateOf(subject.roomLocation) }
-    var editingSlot by remember(subject.id) { mutableStateOf<TimetableEntity?>(null) }
-    var showDeleteSubjectDialog by remember { mutableStateOf(false) }
     var showEditSubjectDialog by remember { mutableStateOf(false) }
-    val subjectAssignments = remember(state.allAssignments, subject.id) {
-        (1..4).map { num ->
-            state.allAssignments.firstOrNull { it.subjectId == subject.id && it.assignmentNumber == num }
-                ?: AssignmentEntity(subjectId = subject.id, assignmentNumber = num)
-        }
-    }
+    var showDeleteSubjectDialog by remember { mutableStateOf(false) }
 
-    // MST 2 marks are only allowed once MST 1 marks are entered
+    // --- Marks form state ---
+    var mst1 by rememberSaveable(subject.id) { mutableStateOf(subject.mst1Marks?.toString().orEmpty()) }
+    var mst2 by rememberSaveable(subject.id) { mutableStateOf(subject.mst2Marks?.toString().orEmpty()) }
+    var quiz1 by rememberSaveable(subject.id) { mutableStateOf(subject.quiz1Marks?.toString().orEmpty()) }
+    var quiz2 by rememberSaveable(subject.id) { mutableStateOf(subject.quiz2Marks?.toString().orEmpty()) }
+    var assignment by rememberSaveable(subject.id) { mutableStateOf(subject.assignmentMarks?.toString().orEmpty()) }
+    var marksMessage by remember { mutableStateOf("") }
+    var isMarksError by remember { mutableStateOf(false) }
     val mst1Entered = mst1.trim().toDoubleOrNull() != null
-    val effectiveMst2 = if (mst1Entered) mst2.toDoubleOrNull() else null
 
-    val today = remember { LocalDate.now() }
-    var retroDate by remember(subject.id) { mutableStateOf(today.minusDays(1)) }
-    var retroStatus by remember(subject.id) { mutableStateOf(AttendanceStatus.PRESENT) }
-    var retroNote by remember(subject.id) { mutableStateOf("") }
+    // --- Assignments date picker ---
+    var editingAssignmentDueNum by remember { mutableStateOf<Int?>(null) }
+
+    // --- Schedule form state ---
+    var selectedDay by rememberSaveable(subject.id) { mutableIntStateOf(1) }
+    var selectedLecture by rememberSaveable(subject.id) { mutableIntStateOf(1) }
+    var slotStartMinutes by rememberSaveable(subject.id) {
+        mutableIntStateOf(defaultMinutesForLecture(1, lunchWindow.second))
+    }
+    var lectureRoom by rememberSaveable(subject.id) { mutableStateOf(subject.roomLocation) }
+    var editingSlot by remember(subject.id) { mutableStateOf<TimetableEntity?>(null) }
+    var slotStatusMessage by remember { mutableStateOf("") }
+    var isSlotError by remember { mutableStateOf(false) }
+    var showSlotTimePicker by remember { mutableStateOf(false) }
+
+    // --- Retroactive attendance state ---
+    val today = state.currentDate
+    var retroEpochDay by rememberSaveable(subject.id) { mutableLongStateOf(today.minusDays(1).toEpochDay()) }
+    val retroDate = remember(retroEpochDay) { LocalDate.ofEpochDay(retroEpochDay) }
+    var retroStatus by rememberSaveable(subject.id) { mutableStateOf(AttendanceStatus.PRESENT) }
+    var retroNote by rememberSaveable(subject.id) { mutableStateOf("") }
     var retroFeedback by remember { mutableStateOf("") }
+    var isRetroError by remember { mutableStateOf(false) }
+    var showRetroDatePicker by remember { mutableStateOf(false) }
     var showRetroConfirmDialog by remember { mutableStateOf(false) }
 
     val resetSlotForm = {
@@ -187,68 +190,77 @@ fun SubjectDetailScreen(
         selectedDay = 1
         selectedLecture = 1
         lectureRoom = subject.roomLocation
-        val (h, m, pm) = splitMinutesToFields(defaultMinutesForLecture(1, lunchWindow.second), use12Hour)
-        startHour = h
-        startMinute = m
-        isPm = pm
+        slotStartMinutes = defaultMinutesForLecture(1, lunchWindow.second)
     }
 
     val saveMarksAction = {
         keyboardController?.hide()
-        if (!mst1Entered) {
-            mst2 = ""
+        val m1Val = if (mst1.isBlank()) null else mst1.toDoubleOrNull()
+        val m2Val = if (!mst1Entered || mst2.isBlank()) null else mst2.toDoubleOrNull()
+        val q1Val = if (quiz1.isBlank()) null else quiz1.toDoubleOrNull()
+        val q2Val = if (quiz2.isBlank()) null else quiz2.toDoubleOrNull()
+        val aVal = if (assignment.isBlank()) null else assignment.toDoubleOrNull()
+
+        val error = when {
+            mst1.isNotBlank() && (m1Val == null || m1Val < 0.0 || m1Val > mstMaxMarks) ->
+                "MST 1 must be between 0 and ${mstMaxMarks.toInt()}."
+            mst1Entered && mst2.isNotBlank() && (m2Val == null || m2Val < 0.0 || m2Val > mstMaxMarks) ->
+                "MST 2 must be between 0 and ${mstMaxMarks.toInt()}."
+            quiz1.isNotBlank() && (q1Val == null || q1Val < 0.0 || q1Val > 100.0) ->
+                "Quiz 1 must be between 0 and 100."
+            quiz2.isNotBlank() && (q2Val == null || q2Val < 0.0 || q2Val > 100.0) ->
+                "Quiz 2 must be between 0 and 100."
+            assignment.isNotBlank() && (aVal == null || aVal < 0.0 || aVal > 100.0) ->
+                "Assignment marks must be between 0 and 100."
+            else -> null
         }
-        viewModel.updateMarks(
-            subjectId = subject.id,
-            mst1 = mst1.toDoubleOrNull(),
-            mst2 = effectiveMst2,
-            quiz1 = quiz1.toDoubleOrNull(),
-            quiz2 = quiz2.toDoubleOrNull(),
-            assignment = assignment.toDoubleOrNull()
-        )
-        marksSavedMessage = "Internal marks updated."
+
+        if (error != null) {
+            marksMessage = error
+            isMarksError = true
+        } else {
+            if (!mst1Entered) mst2 = ""
+            viewModel.updateMarks(subject.id, m1Val, m2Val, q1Val, q2Val, aVal)
+            marksMessage = "Internal marks saved."
+            isMarksError = false
+            onShowMessage("Saved marks for ${subject.name}.")
+        }
     }
 
     val submitSlotAction = {
         keyboardController?.hide()
-        val startMins = toMinutesOfDay(startHour, startMinute, use12Hour, isPm)
         val targetSlot = editingSlot
-
-        if (targetSlot != null) {
-            val updated = viewModel.updateTimetableSlot(
+        val ok = if (targetSlot != null) {
+            viewModel.updateTimetableSlot(
                 existing = targetSlot,
                 dayOfWeek = selectedDay,
                 lectureNumber = selectedLecture,
                 roomLocation = lectureRoom,
-                startMinutesOfDay = startMins
+                startMinutesOfDay = slotStartMinutes
             )
-            if (updated) {
-                slotStatusMessage =
-                    "Updated ${DayOfWeek.of(selectedDay).name} • Lec $selectedLecture"
-                resetSlotForm()
-            } else {
-                slotStatusMessage =
-                    "Blocked: Check Mon-Fri day, Lec 1-8, lunch, lab span, or slot collision."
-            }
         } else {
-            val added = viewModel.addLectureSlot(
+            viewModel.addLectureSlot(
                 subjectId = subject.id,
                 dayOfWeek = selectedDay,
                 lectureNumber = selectedLecture,
                 roomLocation = lectureRoom,
-                startMinutesOfDay = startMins,
-                isLab = subject.isLab
+                isLab = subject.isLab,
+                startMinutesOfDay = slotStartMinutes
             )
-            slotStatusMessage = if (added) {
-                "Added ${DayOfWeek.of(selectedDay).name} • Lec $selectedLecture"
-            } else {
-                "Blocked: Check Mon-Fri day, Lec 1-8, lunch, lab span, or slot collision."
-            }
+        }
+        if (ok) {
+            val action = if (targetSlot != null) "Updated" else "Added"
+            slotStatusMessage = "$action ${DayOfWeek.of(selectedDay).name} • L$selectedLecture"
+            isSlotError = false
+            if (targetSlot != null) resetSlotForm()
+        } else {
+            slotStatusMessage = "Blocked: Check lunch overlap, lab at L5/L8, duplicate lecture, or time clash."
+            isSlotError = true
         }
     }
 
     Scaffold(
-        containerColor = BackgroundDark,
+        containerColor = MaterialTheme.colorScheme.background,
         topBar = {
             TopAppBar(
                 title = {
@@ -264,7 +276,7 @@ fun SubjectDetailScreen(
                         )
                         Text(
                             text = subject.name,
-                            color = TextPrimaryDark,
+                            color = MaterialTheme.colorScheme.onBackground,
                             fontWeight = FontWeight.Bold
                         )
                     }
@@ -274,7 +286,7 @@ fun SubjectDetailScreen(
                         Icon(
                             imageVector = Icons.AutoMirrored.Filled.ArrowBack,
                             contentDescription = "Back",
-                            tint = TextPrimaryDark
+                            tint = MaterialTheme.colorScheme.onBackground
                         )
                     }
                 },
@@ -283,864 +295,755 @@ fun SubjectDetailScreen(
                         Icon(
                             imageVector = Icons.Default.Edit,
                             contentDescription = "Edit Subject & Color",
-                            tint = TextPrimaryDark
+                            tint = MaterialTheme.colorScheme.onBackground
                         )
                     }
                     IconButton(onClick = { showDeleteSubjectDialog = true }) {
                         Icon(
                             imageVector = Icons.Default.Delete,
                             contentDescription = "Delete Subject",
-                            tint = DangerRed
+                            tint = statusColors.danger
                         )
                     }
                 },
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = BackgroundDark)
+                colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background)
             )
         }
     ) { innerPadding ->
-        LazyColumn(
+        Column(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
-                .imePadding(),
-            contentPadding = PaddingValues(16.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            // --- Semester Bonus (+4 / +6) Card ---
-            item {
-                Card(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(14.dp),
-                    colors = CardDefaults.cardColors(containerColor = SurfaceDark)
-                ) {
-                    Column(
-                        modifier = Modifier.padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Text(
-                            text = "Semester Bonus (+$bonusLectures Lectures • ${state.semesterType.name})",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.SemiBold,
-                            color = TextPrimaryDark
-                        )
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            FilterChip(
-                                selected = state.semesterType == SemesterType.ODD,
-                                onClick = { viewModel.setSemesterType(SemesterType.ODD) },
-                                label = { Text("ODD (+4)") }
-                            )
-                            FilterChip(
-                                selected = state.semesterType == SemesterType.EVEN,
-                                onClick = { viewModel.setSemesterType(SemesterType.EVEN) },
-                                label = { Text("EVEN (+6)") }
+            PrimaryTabRow(
+                selectedTabIndex = selectedTab,
+                containerColor = MaterialTheme.colorScheme.background
+            ) {
+                tabTitles.forEachIndexed { index, title ->
+                    Tab(
+                        selected = selectedTab == index,
+                        onClick = { selectedTab = index },
+                        text = {
+                            Text(
+                                text = title,
+                                fontWeight = if (selectedTab == index) FontWeight.Bold else FontWeight.Normal,
+                                maxLines = 1
                             )
                         }
-                        Text(
-                            text = "With +$bonusLectures bonus: ${summary.attendedClasses}/${summary.conductedClasses} (${
-                                String.format(
-                                    Locale.US,
-                                    "%.1f",
-                                    summary.percentage
-                                )
-                            }%)",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = SafeGreen
-                        )
-                        Text(
-                            text = "Exact without bonus: ${noBonusSummary.attendedClasses}/${noBonusSummary.conductedClasses}",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = TextSecondaryDark
-                        )
-                        Text(
-                            text = bunkStatusText,
-                            style = MaterialTheme.typography.bodyMedium,
-                            fontWeight = FontWeight.SemiBold,
-                            color = if (summary.percentage >= targetPercent) SafeGreen else DangerRed
-                        )
-                        Text(
-                            text = rawBunkText,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = TextSecondaryDark
-                        )
-                    }
+                    )
                 }
             }
 
-            // --- Internal Marks Card (Hidden for Lab subjects) ---
-            if (!subject.isLab) {
-                item {
-                    Card(
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(14.dp),
-                        colors = CardDefaults.cardColors(containerColor = SurfaceDark)
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(16.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            Text(
-                                text = "Internal Marks (Total: ${
-                                    String.format(
-                                        Locale.US,
-                                        "%.2f",
-                                        item.internalMarksTotal
-                                    )
-                                })",
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.SemiBold,
-                                color = TextPrimaryDark
-                            )
-                            Text(
-                                text = "Formula: Avg(MST 1, MST 2) + Max(Quiz 1, Quiz 2) + Assignment",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = TextSecondaryDark
-                            )
-
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                OutlinedTextField(
-                                    value = mst1,
-                                    onValueChange = { updated ->
-                                        mst1 = sanitizeDecimalInput(updated)
-                                        if (mst1.trim().toDoubleOrNull() == null) {
-                                            mst2 = ""
-                                        }
-                                        marksSavedMessage = ""
-                                    },
-                                    label = { Text("MST 1") },
-                                    singleLine = true,
-                                    keyboardOptions = KeyboardOptions(
-                                        keyboardType = KeyboardType.Decimal,
-                                        imeAction = ImeAction.Next
-                                    ),
-                                    modifier = Modifier.weight(1f)
-                                )
-                                OutlinedTextField(
-                                    value = mst2,
-                                    onValueChange = {
-                                        if (mst1Entered) {
-                                            mst2 = sanitizeDecimalInput(it)
-                                            marksSavedMessage = ""
-                                        }
-                                    },
-                                    label = { Text("MST 2") },
-                                    enabled = mst1Entered,
-                                    supportingText = {
-                                        if (!mst1Entered) {
-                                            Text(
-                                                "Enter MST 1 first",
-                                                style = MaterialTheme.typography.labelSmall
-                                            )
-                                        }
-                                    },
-                                    singleLine = true,
-                                    keyboardOptions = KeyboardOptions(
-                                        keyboardType = KeyboardType.Decimal,
-                                        imeAction = ImeAction.Next
-                                    ),
-                                    modifier = Modifier.weight(1f)
-                                )
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .imePadding(),
+                contentPadding = PaddingValues(16.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                when (selectedTab) {
+                    // ==================== TAB 0: OVERVIEW ====================
+                    0 -> {
+                        item {
+                            val ringColor = when {
+                                summary.percentage >= targetPercent -> statusColors.safe
+                                summary.percentage >= targetPercent - 5.0 -> statusColors.warning
+                                else -> statusColors.danger
                             }
-
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                OutlinedTextField(
-                                    value = quiz1,
-                                    onValueChange = {
-                                        quiz1 = sanitizeDecimalInput(it)
-                                        marksSavedMessage = ""
-                                    },
-                                    label = { Text("Quiz 1") },
-                                    singleLine = true,
-                                    keyboardOptions = KeyboardOptions(
-                                        keyboardType = KeyboardType.Decimal,
-                                        imeAction = ImeAction.Next
-                                    ),
-                                    modifier = Modifier.weight(1f)
-                                )
-                                OutlinedTextField(
-                                    value = quiz2,
-                                    onValueChange = {
-                                        quiz2 = sanitizeDecimalInput(it)
-                                        marksSavedMessage = ""
-                                    },
-                                    label = { Text("Quiz 2") },
-                                    singleLine = true,
-                                    keyboardOptions = KeyboardOptions(
-                                        keyboardType = KeyboardType.Decimal,
-                                        imeAction = ImeAction.Next
-                                    ),
-                                    modifier = Modifier.weight(1f)
-                                )
-                            }
-
-                            OutlinedTextField(
-                                value = assignment,
-                                onValueChange = {
-                                    assignment = sanitizeDecimalInput(it)
-                                    marksSavedMessage = ""
-                                },
-                                label = { Text("Custom Assignment Marks") },
-                                singleLine = true,
-                                keyboardOptions = KeyboardOptions(
-                                    keyboardType = KeyboardType.Decimal,
-                                    imeAction = ImeAction.Done
-                                ),
-                                keyboardActions = KeyboardActions(
-                                    onDone = { saveMarksAction() }
-                                ),
-                                modifier = Modifier.fillMaxWidth()
-                            )
-
-                            Button(
-                                onClick = saveMarksAction,
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Text("Save Marks")
-                            }
-
-                            if (marksSavedMessage.isNotEmpty()) {
-                                Text(
-                                    text = marksSavedMessage,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = SafeGreen
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-
-            // --- #17 Assignments Checklist (4 per Subject) ---
-            item {
-                val submittedCount = subjectAssignments.count { it.isSubmitted }
-                Card(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(14.dp),
-                    colors = CardDefaults.cardColors(containerColor = SurfaceDark)
-                ) {
-                    Column(
-                        modifier = Modifier.padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = "Assignments (4 Required)",
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.SemiBold,
-                                color = TextPrimaryDark
-                            )
-                            Text(
-                                text = "$submittedCount / 4 submitted",
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.Bold,
-                                color = if (submittedCount == 4) SafeGreen else TextSecondaryDark
-                            )
-                        }
-
-                        subjectAssignments.forEach { assignmentItem ->
-                            var dueInput by remember(assignmentItem.id, assignmentItem.dueEpochDay) {
-                                mutableStateOf(
-                                    assignmentItem.dueEpochDay?.let { LocalDate.ofEpochDay(it).toString() }.orEmpty()
-                                )
-                            }
-                            var marksInput by remember(assignmentItem.id, assignmentItem.marks) {
-                                mutableStateOf(assignmentItem.marks?.toString().orEmpty())
-                            }
-                            var dateError by remember(assignmentItem.assignmentNumber) { mutableStateOf(false) }
-
                             Card(
                                 modifier = Modifier.fillMaxWidth(),
-                                shape = RoundedCornerShape(10.dp),
-                                colors = CardDefaults.cardColors(containerColor = SurfaceElevatedDark)
+                                shape = RoundedCornerShape(16.dp),
+                                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
                             ) {
                                 Column(
-                                    modifier = Modifier.padding(12.dp),
-                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                    modifier = Modifier.padding(16.dp),
+                                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(16.dp)
+                                    ) {
+                                        Box(
+                                            modifier = Modifier.size(72.dp),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            CircularProgressIndicator(
+                                                progress = { (summary.percentage / 100.0).toFloat().coerceIn(0f, 1f) },
+                                                color = ringColor,
+                                                trackColor = MaterialTheme.colorScheme.surfaceVariant,
+                                                strokeWidth = 7.dp,
+                                                modifier = Modifier.fillMaxSize()
+                                            )
+                                            Text(
+                                                text = "${summary.percentage.roundToInt()}%",
+                                                style = MaterialTheme.typography.titleMedium,
+                                                fontWeight = FontWeight.Bold,
+                                                color = MaterialTheme.colorScheme.onSurface
+                                            )
+                                        }
+                                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                            Text(
+                                                text = "With +$bonusLectures Bonus: ${summary.attendedClasses}/${summary.conductedClasses}",
+                                                style = MaterialTheme.typography.titleSmall,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = ringColor
+                                            )
+                                            Text(
+                                                text = "Without bonus: ${noBonusSummary.attendedClasses}/${noBonusSummary.conductedClasses} (${String.format(Locale.US, "%.1f", noBonusSummary.percentage)}%)",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                            if (subject.isLab) {
+                                                Text(
+                                                    text = "Lab weighting: 2 lectures per entry",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.primary
+                                                )
+                                            }
+                                        }
+                                    }
+
+                                    // Read-only semester pill (fixes Issue #4 — Odd/Even chips no longer mutate semester!)
+                                    Surface(
+                                        shape = RoundedCornerShape(10.dp),
+                                        color = MaterialTheme.colorScheme.surfaceVariant
+                                    ) {
+                                        Text(
+                                            text = "Sem ${state.semesterNumber} • ${state.semesterType.name} (+$bonusLectures MST benefit) — change on Home",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                        )
+                                    }
+
+                                    val bunkText = when {
+                                        summary.conductedClasses == 0 -> "No classes conducted yet."
+                                        summary.percentage >= targetPercent ->
+                                            "You can miss ${summary.safeBunkClasses} lecture(s) while staying ≥ ${targetPercent.toInt()}%."
+                                        else ->
+                                            "Attend the next ${summary.classesNeededToTarget} lecture(s) to reach ${targetPercent.toInt()}%."
+                                    }
+                                    Text(
+                                        text = bunkText,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = ringColor
+                                    )
+                                }
+                            }
+                        }
+
+                        item {
+                            Card(
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = RoundedCornerShape(16.dp),
+                                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(16.dp),
+                                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Text(
+                                        text = "Log Past Attendance",
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                    Text(
+                                        text = "Backdated logs are saved as locked entries.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    DateSelectorField(
+                                        label = "Class Date",
+                                        value = retroDate.format(DateTimeFormatter.ofPattern("EEE, MMM d, yyyy")),
+                                        onClick = { showRetroDatePicker = true },
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        FilterChip(
+                                            selected = retroStatus == AttendanceStatus.PRESENT,
+                                            onClick = { retroStatus = AttendanceStatus.PRESENT },
+                                            label = { Text("Present") }
+                                        )
+                                        FilterChip(
+                                            selected = retroStatus == AttendanceStatus.ABSENT,
+                                            onClick = { retroStatus = AttendanceStatus.ABSENT },
+                                            label = { Text("Absent") }
+                                        )
+                                    }
+                                    OutlinedTextField(
+                                        value = retroNote,
+                                        onValueChange = { retroNote = it },
+                                        label = { Text("Note (optional)") },
+                                        singleLine = true,
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+                                    val isRetroWeekend = retroDate.dayOfWeek == DayOfWeek.SATURDAY || retroDate.dayOfWeek == DayOfWeek.SUNDAY
+                                    val isRetroHoliday = state.holidays.any { it.epochDay == retroEpochDay }
+                                    if (isRetroWeekend || isRetroHoliday) {
+                                        Text(
+                                            text = if (isRetroHoliday) "Note: Selected date is a holiday." else "Note: Selected date is a weekend.",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = statusColors.warning
+                                        )
+                                    }
+                                    Button(
+                                        onClick = { showRetroConfirmDialog = true },
+                                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                                    ) { Text("Log Past Attendance") }
+                                    if (retroFeedback.isNotEmpty()) {
+                                        Text(
+                                            text = retroFeedback,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = if (isRetroError) statusColors.danger else statusColors.safe
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // ==================== TAB 1: MARKS & ASSIGNMENTS ====================
+                    1 -> {
+                        if (!subject.isLab) {
+                            item {
+                                Card(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    shape = RoundedCornerShape(16.dp),
+                                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+                                ) {
+                                    Column(
+                                        modifier = Modifier.padding(16.dp),
+                                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        Text(
+                                            text = "Internal Marks (Total: ${String.format(Locale.US, "%.2f", item.internalMarksTotal)})",
+                                            style = MaterialTheme.typography.titleMedium,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
+                                        Text(
+                                            text = "Avg(MST 1, MST 2) + Max(Quiz 1, Quiz 2) + Assignment • MST max: ${mstMaxMarks.toInt()}",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            OutlinedTextField(
+                                                value = mst1,
+                                                onValueChange = {
+                                                    mst1 = sanitizeDecimalInput(it)
+                                                    if (mst1.trim().toDoubleOrNull() == null) mst2 = ""
+                                                    marksMessage = ""
+                                                },
+                                                label = { Text("MST 1 (0–${mstMaxMarks.toInt()})") },
+                                                singleLine = true,
+                                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Next),
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                            OutlinedTextField(
+                                                value = mst2,
+                                                onValueChange = {
+                                                    if (mst1Entered) {
+                                                        mst2 = sanitizeDecimalInput(it)
+                                                        marksMessage = ""
+                                                    }
+                                                },
+                                                label = { Text("MST 2 (0–${mstMaxMarks.toInt()})") },
+                                                enabled = mst1Entered,
+                                                supportingText = {
+                                                    if (!mst1Entered) Text("Enter MST 1 first", style = MaterialTheme.typography.labelSmall)
+                                                },
+                                                singleLine = true,
+                                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Next),
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                        }
+                                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            OutlinedTextField(
+                                                value = quiz1,
+                                                onValueChange = {
+                                                    quiz1 = sanitizeDecimalInput(it)
+                                                    marksMessage = ""
+                                                },
+                                                label = { Text("Quiz 1 (0–100)") },
+                                                singleLine = true,
+                                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Next),
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                            OutlinedTextField(
+                                                value = quiz2,
+                                                onValueChange = {
+                                                    quiz2 = sanitizeDecimalInput(it)
+                                                    marksMessage = ""
+                                                },
+                                                label = { Text("Quiz 2 (0–100)") },
+                                                singleLine = true,
+                                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Next),
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                        }
+                                        OutlinedTextField(
+                                            value = assignment,
+                                            onValueChange = {
+                                                assignment = sanitizeDecimalInput(it)
+                                                marksMessage = ""
+                                            },
+                                            label = { Text("Assignment Marks (0–100)") },
+                                            singleLine = true,
+                                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Done),
+                                            keyboardActions = KeyboardActions(onDone = { saveMarksAction() }),
+                                            modifier = Modifier.fillMaxWidth()
+                                        )
+                                        Button(
+                                            onClick = saveMarksAction,
+                                            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                                        ) { Text("Save Marks") }
+                                        if (marksMessage.isNotEmpty()) {
+                                            Text(
+                                                text = marksMessage,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = if (isMarksError) statusColors.danger else statusColors.safe
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        // 4 Assignments Checklist with Material 3 DatePicker
+                        item {
+                            val submittedCount = subjectAssignments.count { it.isSubmitted }
+                            Card(
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = RoundedCornerShape(16.dp),
+                                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(16.dp),
+                                    verticalArrangement = Arrangement.spacedBy(10.dp)
                                 ) {
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),
                                         horizontalArrangement = Arrangement.SpaceBetween,
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
-                                        Row(verticalAlignment = Alignment.CenterVertically) {
-                                            Checkbox(
-                                                checked = assignmentItem.isSubmitted,
-                                                onCheckedChange = { checked ->
-                                                    val parsedDate = if (dueInput.isBlank()) null else runCatching { LocalDate.parse(dueInput.trim()).toEpochDay() }.getOrNull()
-                                                    viewModel.upsertAssignment(
-                                                        subjectId = subject.id,
-                                                        assignmentNumber = assignmentItem.assignmentNumber,
-                                                        title = assignmentItem.title.ifBlank { "Assignment ${assignmentItem.assignmentNumber}" },
-                                                        dueEpochDay = parsedDate ?: assignmentItem.dueEpochDay,
-                                                        isSubmitted = checked,
-                                                        marks = marksInput.toDoubleOrNull()
-                                                    )
-                                                }
-                                            )
-                                            Text(
-                                                text = "Assignment ${assignmentItem.assignmentNumber}",
-                                                style = MaterialTheme.typography.bodyMedium,
-                                                fontWeight = FontWeight.SemiBold,
-                                                color = if (assignmentItem.isSubmitted) SafeGreen else TextPrimaryDark
-                                            )
-                                        }
                                         Text(
-                                            text = if (assignmentItem.isSubmitted) "Submitted" else "Pending",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = if (assignmentItem.isSubmitted) SafeGreen else TextSecondaryDark
+                                            text = "Assignments (4 Required)",
+                                            style = MaterialTheme.typography.titleMedium,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
+                                        Text(
+                                            text = "$submittedCount / 4 submitted",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.Bold,
+                                            color = if (submittedCount == 4) statusColors.safe else MaterialTheme.colorScheme.onSurfaceVariant
                                         )
                                     }
 
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        OutlinedTextField(
-                                            value = dueInput,
-                                            onValueChange = {
-                                                dueInput = it
-                                                dateError = false
-                                            },
-                                            label = { Text("Due (YYYY-MM-DD)") },
-                                            singleLine = true,
-                                            isError = dateError,
-                                            modifier = Modifier.weight(1.4f)
-                                        )
-                                        OutlinedTextField(
-                                            value = marksInput,
-                                            onValueChange = { marksInput = sanitizeDecimalInput(it) },
-                                            label = { Text("Marks") },
-                                            singleLine = true,
-                                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                                            modifier = Modifier.weight(0.8f)
-                                        )
-                                    }
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.End
-                                    ) {
-                                        TextButton(
-                                            onClick = {
-                                                val parsedDate = if (dueInput.isBlank()) {
-                                                    null
-                                                } else {
-                                                    runCatching { LocalDate.parse(dueInput.trim()).toEpochDay() }.getOrNull()
-                                                }
-                                                if (dueInput.isNotBlank() && parsedDate == null) {
-                                                    dateError = true
-                                                    return@TextButton
-                                                }
-                                                viewModel.upsertAssignment(
-                                                    subjectId = subject.id,
-                                                    assignmentNumber = assignmentItem.assignmentNumber,
-                                                    title = "Assignment ${assignmentItem.assignmentNumber}",
-                                                    dueEpochDay = parsedDate,
-                                                    isSubmitted = assignmentItem.isSubmitted,
-                                                    marks = marksInput.toDoubleOrNull()
-                                                )
-                                            }
+                                    subjectAssignments.forEach { assignmentItem ->
+                                        var marksInput by rememberSaveable(assignmentItem.subjectId, assignmentItem.assignmentNumber, assignmentItem.marks) {
+                                            mutableStateOf(assignmentItem.marks?.toString().orEmpty())
+                                        }
+                                        val dueLabel = assignmentItem.dueEpochDay?.let {
+                                            LocalDate.ofEpochDay(it).format(DateTimeFormatter.ofPattern("MMM d, yyyy"))
+                                        } ?: "No due date"
+
+                                        Card(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            shape = RoundedCornerShape(12.dp),
+                                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
                                         ) {
-                                            Text("Save A${assignmentItem.assignmentNumber}")
+                                            Column(
+                                                modifier = Modifier.padding(12.dp),
+                                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                                            ) {
+                                                Row(
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                                    verticalAlignment = Alignment.CenterVertically
+                                                ) {
+                                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                                        Checkbox(
+                                                            checked = assignmentItem.isSubmitted,
+                                                            onCheckedChange = { checked ->
+                                                                viewModel.upsertAssignment(
+                                                                    subjectId = subject.id,
+                                                                    assignmentNumber = assignmentItem.assignmentNumber,
+                                                                    title = "Assignment ${assignmentItem.assignmentNumber}",
+                                                                    dueEpochDay = assignmentItem.dueEpochDay,
+                                                                    isSubmitted = checked,
+                                                                    marks = marksInput.toDoubleOrNull()?.coerceIn(0.0, 100.0)
+                                                                )
+                                                            }
+                                                        )
+                                                        Text(
+                                                            text = "Assignment ${assignmentItem.assignmentNumber}",
+                                                            style = MaterialTheme.typography.bodyMedium,
+                                                            fontWeight = FontWeight.SemiBold,
+                                                            color = if (assignmentItem.isSubmitted) statusColors.safe else MaterialTheme.colorScheme.onSurface
+                                                        )
+                                                    }
+                                                    Text(
+                                                        text = if (assignmentItem.isSubmitted) "Submitted" else "Pending",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        fontWeight = FontWeight.Bold,
+                                                        color = if (assignmentItem.isSubmitted) statusColors.safe else MaterialTheme.colorScheme.onSurfaceVariant
+                                                    )
+                                                }
+                                                Row(
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                                    verticalAlignment = Alignment.CenterVertically
+                                                ) {
+                                                    DateSelectorField(
+                                                        label = "Due Date",
+                                                        value = dueLabel,
+                                                        onClick = { editingAssignmentDueNum = assignmentItem.assignmentNumber },
+                                                        modifier = Modifier.weight(1.4f)
+                                                    )
+                                                    OutlinedTextField(
+                                                        value = marksInput,
+                                                        onValueChange = { marksInput = sanitizeDecimalInput(it) },
+                                                        label = { Text("Marks") },
+                                                        singleLine = true,
+                                                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                                                        modifier = Modifier.weight(0.8f)
+                                                    )
+                                                }
+                                                Row(
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                    horizontalArrangement = Arrangement.End
+                                                ) {
+                                                    TextButton(
+                                                        onClick = {
+                                                            val parsed = marksInput.toDoubleOrNull()
+                                                            if (marksInput.isNotBlank() && (parsed == null || parsed < 0.0 || parsed > 100.0)) {
+                                                                onShowMessage("Assignment marks must be 0–100.")
+                                                                return@TextButton
+                                                            }
+                                                            viewModel.upsertAssignment(
+                                                                subjectId = subject.id,
+                                                                assignmentNumber = assignmentItem.assignmentNumber,
+                                                                title = "Assignment ${assignmentItem.assignmentNumber}",
+                                                                dueEpochDay = assignmentItem.dueEpochDay,
+                                                                isSubmitted = assignmentItem.isSubmitted,
+                                                                marks = parsed
+                                                            )
+                                                            onShowMessage("Saved A${assignmentItem.assignmentNumber}.")
+                                                        }
+                                                    ) { Text("Save A${assignmentItem.assignmentNumber}") }
+                                                }
+                                            }
                                         }
                                     }
                                 }
                             }
                         }
                     }
-                }
-            }
 
-            // --- Weekly Timetable Slot Card ---
-            item {
-                Card(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(14.dp),
-                    colors = CardDefaults.cardColors(containerColor = SurfaceDark)
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = if (editingSlot != null) "Edit Timetable Slot" else "Weekly Timetable (Mon–Fri • 55m)",
-                                style = MaterialTheme.typography.titleMedium,
-                                color = TextPrimaryDark,
-                                modifier = Modifier.weight(1f)
-                            )
-                            FilterChip(
-                                selected = use12Hour,
-                                onClick = {
-                                    val nextUse12Hour = !use12Hour
-                                    val currentMins =
-                                        toMinutesOfDay(startHour, startMinute, use12Hour, isPm)
-                                    viewModel.setUse12HourClock(nextUse12Hour)
-                                    val (h, m, pm) = splitMinutesToFields(
-                                        currentMins,
-                                        nextUse12Hour
-                                    )
-                                    startHour = h
-                                    startMinute = m
-                                    isPm = pm
-                                },
-                                label = { Text(if (use12Hour) "12h AM/PM" else "24h") }
-                            )
-                        }
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            listOf(
-                                1 to "Mon",
-                                2 to "Tue",
-                                3 to "Wed",
-                                4 to "Thu",
-                                5 to "Fri"
-                            ).forEach { (dayNum, label) ->
-                                FilterChip(
-                                    selected = selectedDay == dayNum,
-                                    onClick = { selectedDay = dayNum },
-                                    label = { Text(label, maxLines = 1, softWrap = false) }
-                                )
-                            }
-                        }
-
-                        Text(
-                            text = "Before Lunch (Lectures 1–5)",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = TextSecondaryDark
-                        )
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            (1..5).forEach { lec ->
-                                FilterChip(
-                                    selected = selectedLecture == lec,
-                                    onClick = {
-                                        selectedLecture = lec
-                                        val (h, m, pm) = splitMinutesToFields(
-                                            defaultMinutesForLecture(lec, lunchWindow.second),
-                                            use12Hour
-                                        )
-                                        startHour = h
-                                        startMinute = m
-                                        isPm = pm
-                                    },
-                                    label = { Text("L$lec", maxLines = 1, softWrap = false) },
-                                    modifier = Modifier.weight(1f)
-                                )
-                            }
-                        }
-
-                        Text(
-                            text = "Lunch Break ($lunchWindowLabel, After Lecture 5)",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.primary
-                        )
-
-                        Text(
-                            text = "After Lunch (Lectures 6–8)",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = TextSecondaryDark
-                        )
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            (6..8).forEach { lec ->
-                                FilterChip(
-                                    selected = selectedLecture == lec,
-                                    onClick = {
-                                        selectedLecture = lec
-                                        val (h, m, pm) = splitMinutesToFields(
-                                            defaultMinutesForLecture(lec, lunchWindow.second),
-                                            use12Hour
-                                        )
-                                        startHour = h
-                                        startMinute = m
-                                        isPm = pm
-                                    },
-                                    label = { Text("L$lec", maxLines = 1, softWrap = false) },
-                                    modifier = Modifier.weight(1f)
-                                )
-                            }
-                        }
-
-                        OutlinedTextField(
-                            value = lectureRoom,
-                            onValueChange = { lectureRoom = it },
-                            label = { Text("Room for this lecture") },
-                            singleLine = true,
-                            keyboardOptions = KeyboardOptions(
-                                keyboardType = KeyboardType.Text,
-                                imeAction = ImeAction.Next
-                            ),
-                            modifier = Modifier.fillMaxWidth()
-                        )
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            OutlinedTextField(
-                                value = startHour,
-                                onValueChange = { startHour = it.filter(Char::isDigit).take(2) },
-                                label = { Text(if (use12Hour) "Hour (1-12)" else "Hour (0-23)") },
-                                singleLine = true,
-                                keyboardOptions = KeyboardOptions(
-                                    keyboardType = KeyboardType.Number,
-                                    imeAction = ImeAction.Next
-                                ),
-                                modifier = Modifier.weight(1f)
-                            )
-                            OutlinedTextField(
-                                value = startMinute,
-                                onValueChange = { startMinute = it.filter(Char::isDigit).take(2) },
-                                label = { Text("Minute (0-59)") },
-                                singleLine = true,
-                                keyboardOptions = KeyboardOptions(
-                                    keyboardType = KeyboardType.Number,
-                                    imeAction = ImeAction.Done
-                                ),
-                                keyboardActions = KeyboardActions(
-                                    onDone = { submitSlotAction() }
-                                ),
-                                modifier = Modifier.weight(1f)
-                            )
-                        }
-
-                        if (use12Hour) {
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                FilterChip(
-                                    selected = !isPm,
-                                    onClick = { isPm = false },
-                                    label = { Text("AM") }
-                                )
-                                FilterChip(
-                                    selected = isPm,
-                                    onClick = { isPm = true },
-                                    label = { Text("PM") }
-                                )
-                            }
-                        }
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            if (editingSlot != null) {
-                                OutlinedButton(
-                                    onClick = {
-                                        resetSlotForm()
-                                        slotStatusMessage = "Edit cancelled."
-                                    },
-                                    modifier = Modifier.weight(1f)
-                                ) {
-                                    Text("Cancel Edit")
-                                }
-                            }
-                            Button(
-                                onClick = submitSlotAction,
-                                modifier = Modifier.weight(1f)
-                            ) {
-                                Text(if (editingSlot != null) "Update Class Slot" else "Add Class Slot")
-                            }
-                        }
-
-                        if (slotStatusMessage.isNotEmpty()) {
-                            Text(
-                                text = slotStatusMessage,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = if (slotStatusMessage.startsWith("Blocked")) DangerRed else SafeGreen
-                            )
-                        }
-
-                        subjectSlots.forEach { slot ->
+                    // ==================== TAB 2: SCHEDULE ====================
+                    2 -> {
+                        item {
                             Card(
                                 modifier = Modifier.fillMaxWidth(),
-                                shape = RoundedCornerShape(10.dp),
-                                colors = CardDefaults.cardColors(containerColor = SurfaceElevatedDark)
+                                shape = RoundedCornerShape(16.dp),
+                                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(16.dp),
+                                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Text(
+                                        text = if (editingSlot != null) "Edit Timetable Slot" else "Add Timetable Slot (Mon–Fri)",
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                    Text(
+                                        text = "Lunch Break: $lunchWindowLabel (between L5 & L6)" +
+                                            if (subject.isLab) " • Labs span 2 lectures (not L5/L8)" else "",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        listOf(1 to "Mon", 2 to "Tue", 3 to "Wed", 4 to "Thu", 5 to "Fri").forEach { (num, label) ->
+                                            FilterChip(
+                                                selected = selectedDay == num,
+                                                onClick = { selectedDay = num },
+                                                label = { Text(label, maxLines = 1) }
+                                            )
+                                        }
+                                    }
+                                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        (1..5).forEach { lec ->
+                                            FilterChip(
+                                                selected = selectedLecture == lec,
+                                                onClick = {
+                                                    selectedLecture = lec
+                                                    slotStartMinutes = defaultMinutesForLecture(lec, lunchWindow.second)
+                                                },
+                                                label = { Text("L$lec", maxLines = 1) },
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                        }
+                                    }
+                                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        (6..8).forEach { lec ->
+                                            FilterChip(
+                                                selected = selectedLecture == lec,
+                                                onClick = {
+                                                    selectedLecture = lec
+                                                    slotStartMinutes = defaultMinutesForLecture(lec, lunchWindow.second)
+                                                },
+                                                label = { Text("L$lec", maxLines = 1) },
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                        }
+                                    }
+                                    TimeSelectorField(
+                                        label = "Start Time",
+                                        value = formatSingleTime12Hour(slotStartMinutes, use12Hour),
+                                        onClick = { showSlotTimePicker = true },
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+                                    OutlinedTextField(
+                                        value = lectureRoom,
+                                        onValueChange = { lectureRoom = it },
+                                        label = { Text("Room for this lecture") },
+                                        singleLine = true,
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+                                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        if (editingSlot != null) {
+                                            OutlinedButton(
+                                                onClick = {
+                                                    resetSlotForm()
+                                                    slotStatusMessage = ""
+                                                },
+                                                modifier = Modifier.weight(1f).heightIn(min = 48.dp)
+                                            ) { Text("Cancel") }
+                                        }
+                                        Button(
+                                            onClick = submitSlotAction,
+                                            modifier = Modifier.weight(1f).heightIn(min = 48.dp)
+                                        ) {
+                                            Text(if (editingSlot != null) "Update Slot" else "Add Slot")
+                                        }
+                                    }
+                                    if (slotStatusMessage.isNotEmpty()) {
+                                        Text(
+                                            text = slotStatusMessage,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = if (isSlotError) statusColors.danger else statusColors.safe
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        items(subjectSlots, key = { it.id }) { slot ->
+                            Card(
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = RoundedCornerShape(12.dp),
+                                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
                             ) {
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                                        .padding(horizontal = 14.dp, vertical = 10.dp),
                                     horizontalArrangement = Arrangement.SpaceBetween,
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text(
-                                            text = "${DayOfWeek.of(slot.dayOfWeek).name} • Lec ${slot.lectureNumber}",
+                                            text = "${DayOfWeek.of(slot.dayOfWeek).name} • L${slot.lectureNumber}" +
+                                                if (slot.durationMinutes == 110) "–L${slot.lectureNumber + 1}" else "",
                                             style = MaterialTheme.typography.bodyMedium,
                                             fontWeight = FontWeight.SemiBold,
-                                            color = TextPrimaryDark
+                                            color = MaterialTheme.colorScheme.onSurface
                                         )
                                         Text(
-                                            text = "${
-                                                formatSlotTimeRange(
-                                                    slot.startMinutesOfDay,
-                                                    slot.durationMinutes,
-                                                    use12Hour
-                                                )
-                                            } • Room: ${slot.roomLocation.ifBlank { "—" }}",
+                                            text = "${formatSlotTimeRange(slot.startMinutesOfDay, slot.durationMinutes, use12Hour)} • Room ${slot.roomLocation.ifBlank { "—" }}",
                                             style = MaterialTheme.typography.bodySmall,
-                                            color = TextSecondaryDark
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
                                     }
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        IconButton(
-                                            onClick = {
-                                                editingSlot = slot
-                                                selectedDay = slot.dayOfWeek
-                                                selectedLecture = slot.lectureNumber
-                                                lectureRoom = slot.roomLocation
-                                                val (h, m, pm) = splitMinutesToFields(
-                                                    slot.startMinutesOfDay,
-                                                    use12Hour
-                                                )
-                                                startHour = h
-                                                startMinute = m
-                                                isPm = pm
-                                                slotStatusMessage =
-                                                    "Editing ${DayOfWeek.of(slot.dayOfWeek).name} • Lec ${slot.lectureNumber}"
-                                            }
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Default.Edit,
-                                                contentDescription = "Edit Slot",
-                                                tint = TextPrimaryDark,
-                                                modifier = Modifier.size(18.dp)
-                                            )
+                                    Row {
+                                        IconButton(onClick = {
+                                            editingSlot = slot
+                                            selectedDay = slot.dayOfWeek
+                                            selectedLecture = slot.lectureNumber
+                                            lectureRoom = slot.roomLocation
+                                            slotStartMinutes = slot.startMinutesOfDay
+                                            slotStatusMessage = "Editing ${DayOfWeek.of(slot.dayOfWeek).name} • L${slot.lectureNumber}"
+                                            isSlotError = false
+                                        }) {
+                                            Icon(Icons.Default.Edit, contentDescription = "Edit Slot", tint = MaterialTheme.colorScheme.onSurface)
                                         }
-                                        IconButton(
-                                            onClick = {
-                                                if (editingSlot?.id == slot.id) {
-                                                    resetSlotForm()
-                                                }
-                                                viewModel.deleteTimetableSlot(slot)
-                                                slotStatusMessage =
-                                                    "Deleted ${DayOfWeek.of(slot.dayOfWeek).name} • Lec ${slot.lectureNumber}"
-                                            }
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Default.Delete,
-                                                contentDescription = "Delete Slot",
-                                                tint = DangerRed,
-                                                modifier = Modifier.size(18.dp)
-                                            )
+                                        IconButton(onClick = {
+                                            if (editingSlot?.id == slot.id) resetSlotForm()
+                                            viewModel.deleteTimetableSlot(slot)
+                                            slotStatusMessage = "Deleted slot."
+                                            isSlotError = false
+                                        }) {
+                                            Icon(Icons.Default.Delete, contentDescription = "Delete Slot", tint = statusColors.danger)
                                         }
                                     }
                                 }
                             }
                         }
                     }
-                }
-            }
 
-            // --- Retroactive Attendance Card ---
-            item {
-                Card(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(14.dp),
-                    colors = CardDefaults.cardColors(containerColor = SurfaceDark)
-                ) {
-                    Column(
-                        modifier = Modifier.padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Text(
-                            text = "Retroactive Attendance (Locked Audit)",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.SemiBold,
-                            color = TextPrimaryDark
-                        )
-                        Text(
-                            text = "Backdated logs are permanent once saved. Select a past date (up to today).",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = TextSecondaryDark
-                        )
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            OutlinedButton(
-                                onClick = {
-                                    retroDate = retroDate.minusDays(1)
-                                    retroFeedback = ""
-                                }
-                            ) { Text("-1d") }
-
-                            Text(
-                                text = retroDate.format(DateTimeFormatter.ISO_LOCAL_DATE),
-                                color = TextPrimaryDark,
-                                fontWeight = FontWeight.SemiBold,
-                                modifier = Modifier.weight(1f)
-                            )
-
-                            OutlinedButton(
-                                enabled = retroDate.isBefore(today),
-                                onClick = {
-                                    retroDate = retroDate.plusDays(1)
-                                    retroFeedback = ""
-                                }
-                            ) { Text("+1d") }
-                        }
-
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            FilterChip(
-                                selected = retroStatus == AttendanceStatus.PRESENT,
-                                onClick = { retroStatus = AttendanceStatus.PRESENT },
-                                label = { Text("PRESENT") }
-                            )
-                            FilterChip(
-                                selected = retroStatus == AttendanceStatus.ABSENT,
-                                onClick = { retroStatus = AttendanceStatus.ABSENT },
-                                label = { Text("ABSENT") }
-                            )
-                        }
-
-                        OutlinedTextField(
-                            value = retroNote,
-                            onValueChange = { retroNote = it },
-                            label = { Text("Reason / note (optional)") },
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth()
-                        )
-
-                        val retroEpochDay = retroDate.toEpochDay()
-                        val isRetroWeekend = retroDate.dayOfWeek == DayOfWeek.SATURDAY ||
-                            retroDate.dayOfWeek == DayOfWeek.SUNDAY
-                        val isRetroHoliday = state.holidays.any { it.epochDay == retroEpochDay }
-                        if (isRetroWeekend || isRetroHoliday) {
-                            Text(
-                                text = if (isRetroHoliday) {
-                                    "Note: Selected date is marked as a holiday."
-                                } else {
-                                    "Note: Selected date is a weekend."
-                                },
-                                style = MaterialTheme.typography.bodySmall,
-                                color = com.prabh.attendance_and_progress_tracker.ui.theme.WarningAmber
-                            )
-                        }
-
-                        Button(
-                            onClick = { showRetroConfirmDialog = true },
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Text("Log Past Attendance")
-                        }
-
-                        if (retroFeedback.isNotEmpty()) {
-                            Text(
-                                text = retroFeedback,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = if (retroFeedback.startsWith("Blocked")) DangerRed else SafeGreen
-                            )
-                        }
-                    }
-                }
-            }
-
-            // --- Immutable Attendance History ---
-            item {
-                Text(
-                    text = "Attendance History (${subjectLogs.size} logs)",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    color = TextPrimaryDark
-                )
-            }
-
-            items(subjectLogs, key = { it.id }) { log ->
-                Card(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(10.dp),
-                    colors = CardDefaults.cardColors(containerColor = SurfaceDark)
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(12.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Column {
-                            Text(
-                                text = LocalDate.ofEpochDay(log.epochDay).toString(),
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = TextPrimaryDark
-                            )
-                            if (log.note.isNotBlank()) {
-                                Spacer(modifier = Modifier.height(2.dp))
+                    // ==================== TAB 3: COLOR-CODED HISTORY ====================
+                    3 -> {
+                        if (subjectLogs.isEmpty()) {
+                            item {
                                 Text(
-                                    text = log.note,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = TextSecondaryDark
+                                    text = "No attendance history logged yet.",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
+                        } else {
+                            items(subjectLogs, key = { it.id }) { log ->
+                                val entryColor = when (log.status) {
+                                    AttendanceStatus.PRESENT -> statusColors.safe
+                                    AttendanceStatus.ABSENT -> statusColors.danger
+                                    AttendanceStatus.CANCELLED -> statusColors.warning
+                                }
+                                val statusText = if (log.status == AttendanceStatus.CANCELLED) "NO CLASS" else log.status.name
+                                Card(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    shape = RoundedCornerShape(12.dp),
+                                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                                    border = BorderStroke(1.dp, entryColor.copy(alpha = 0.45f))
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(14.dp),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = LocalDate.ofEpochDay(log.epochDay).format(DateTimeFormatter.ofPattern("EEE, MMM d, yyyy")),
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = MaterialTheme.colorScheme.onSurface
+                                            )
+                                            if (log.note.isNotBlank()) {
+                                                Spacer(modifier = Modifier.height(2.dp))
+                                                Text(
+                                                    text = log.note,
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            }
+                                        }
+                                        Surface(
+                                            shape = RoundedCornerShape(8.dp),
+                                            color = entryColor.copy(alpha = 0.16f)
+                                        ) {
+                                            Text(
+                                                text = if (log.isLocked) "$statusText • LOCKED" else statusText,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = FontWeight.Bold,
+                                                color = entryColor,
+                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
                         }
-                        Text(
-                            text = if (log.isLocked) "${log.status.name} (LOCKED)" else log.status.name,
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.Bold,
-                            color = TextSecondaryDark
-                        )
                     }
                 }
             }
         }
     }
 
+    if (showSlotTimePicker) {
+        AppTimePickerDialog(
+            title = "Select Lecture Start Time",
+            initialMinutesOfDay = slotStartMinutes,
+            is24Hour = !use12Hour,
+            onDismiss = { showSlotTimePicker = false },
+            onConfirm = { picked ->
+                slotStartMinutes = picked
+                showSlotTimePicker = false
+            }
+        )
+    }
+
+    if (showRetroDatePicker) {
+        AppDatePickerDialog(
+            initialDate = retroDate,
+            onDismiss = { showRetroDatePicker = false },
+            onConfirm = { picked ->
+                retroEpochDay = picked.toEpochDay()
+                retroFeedback = ""
+                showRetroDatePicker = false
+            }
+        )
+    }
+
+    editingAssignmentDueNum?.let { num ->
+        val current = subjectAssignments.first { it.assignmentNumber == num }
+        val initDate = current.dueEpochDay?.let { LocalDate.ofEpochDay(it) } ?: today.plusDays(7)
+        AppDatePickerDialog(
+            initialDate = initDate,
+            onDismiss = { editingAssignmentDueNum = null },
+            onConfirm = { picked ->
+                viewModel.upsertAssignment(
+                    subjectId = subject.id,
+                    assignmentNumber = num,
+                    title = "Assignment $num",
+                    dueEpochDay = picked.toEpochDay(),
+                    isSubmitted = current.isSubmitted,
+                    marks = current.marks
+                )
+                editingAssignmentDueNum = null
+            }
+        )
+    }
+
     if (showRetroConfirmDialog) {
         AlertDialog(
             onDismissRequest = { showRetroConfirmDialog = false },
-            containerColor = SurfaceDark,
-            title = { Text("Confirm Retroactive Entry?", color = TextPrimaryDark) },
+            containerColor = MaterialTheme.colorScheme.surface,
+            title = { Text("Confirm Retroactive Entry?", color = MaterialTheme.colorScheme.onSurface) },
             text = {
                 Text(
-                    text = "Save ${retroStatus.name} for ${subject.name} on $retroDate as LOCKED?",
-                    color = TextSecondaryDark
+                    "Save ${retroStatus.name} for ${subject.name} on $retroDate as locked?",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             },
             confirmButton = {
-                Button(
-                    onClick = {
-                        showRetroConfirmDialog = false
-                        val statusAtSave = retroStatus
-                        val dateAtSave = retroDate
-                        val saved = viewModel.logRetroactiveAttendance(
-                            subjectId = subject.id,
-                            epochDay = dateAtSave.toEpochDay(),
-                            status = statusAtSave,
-                            note = retroNote
-                        )
-                        retroFeedback = if (saved) {
-                            retroNote = ""
-                            "Saved locked ${statusAtSave.name} log for $dateAtSave."
-                        } else {
-                            "Blocked: Duplicate date or future date."
-                        }
+                Button(onClick = {
+                    showRetroConfirmDialog = false
+                    val saved = viewModel.logRetroactiveAttendance(
+                        subjectId = subject.id,
+                        epochDay = retroEpochDay,
+                        status = retroStatus,
+                        note = retroNote
+                    )
+                    if (saved) {
+                        retroFeedback = "Saved locked ${retroStatus.name} log for $retroDate."
+                        isRetroError = false
+                        retroNote = ""
+                    } else {
+                        retroFeedback = "Blocked: Duplicate date or future date."
+                        isRetroError = true
                     }
-                ) {
-                    Text("Confirm & Lock")
-                }
+                }) { Text("Confirm & Lock") }
             },
             dismissButton = {
                 TextButton(onClick = { showRetroConfirmDialog = false }) {
-                    Text("Cancel", color = TextSecondaryDark)
+                    Text("Cancel", color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
         )
@@ -1167,12 +1070,12 @@ fun SubjectDetailScreen(
     if (showDeleteSubjectDialog) {
         AlertDialog(
             onDismissRequest = { showDeleteSubjectDialog = false },
-            containerColor = SurfaceDark,
-            title = { Text("Delete ${subject.name}?", color = TextPrimaryDark) },
+            containerColor = MaterialTheme.colorScheme.surface,
+            title = { Text("Delete ${subject.name}?", color = MaterialTheme.colorScheme.onSurface) },
             text = {
                 Text(
-                    text = "This removes the subject and its associated records.",
-                    color = TextSecondaryDark
+                    "This removes the subject and all its logs, slots, exams, and assignments.",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             },
             confirmButton = {
@@ -1182,14 +1085,12 @@ fun SubjectDetailScreen(
                         viewModel.deleteSubject(subject)
                         onBack()
                     },
-                    colors = ButtonDefaults.buttonColors(containerColor = DangerRed)
-                ) {
-                    Text("Delete")
-                }
+                    colors = ButtonDefaults.buttonColors(containerColor = statusColors.danger)
+                ) { Text("Delete") }
             },
             dismissButton = {
                 TextButton(onClick = { showDeleteSubjectDialog = false }) {
-                    Text("Cancel", color = TextSecondaryDark)
+                    Text("Cancel", color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
         )

@@ -28,6 +28,7 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
@@ -48,16 +49,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.prabh.attendance_and_progress_tracker.data.local.AttendanceStatus
-import com.prabh.attendance_and_progress_tracker.ui.theme.AccentPrimary
-import com.prabh.attendance_and_progress_tracker.ui.theme.BorderSubtleDark
-import com.prabh.attendance_and_progress_tracker.ui.theme.DangerRed
-import com.prabh.attendance_and_progress_tracker.ui.theme.LockedSlate
-import com.prabh.attendance_and_progress_tracker.ui.theme.SafeGreen
-import com.prabh.attendance_and_progress_tracker.ui.theme.SurfaceDark
-import com.prabh.attendance_and_progress_tracker.ui.theme.SurfaceElevatedDark
-import com.prabh.attendance_and_progress_tracker.ui.theme.TextPrimaryDark
-import com.prabh.attendance_and_progress_tracker.ui.theme.TextSecondaryDark
-import com.prabh.attendance_and_progress_tracker.ui.theme.WarningAmber
+import com.prabh.attendance_and_progress_tracker.ui.theme.AppTheme
 import com.prabh.attendance_and_progress_tracker.viewmodel.SubjectDashboardItem
 import java.util.Locale
 import kotlin.math.roundToInt
@@ -69,20 +61,22 @@ fun SubjectCard(
     onOpenDetails: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    // Card shows exact conducted/attended lectures without +4 / +6 semester bonus
+    val statusColors = AppTheme.status
     val conducted = item.exactConductedClasses
     val attended = item.exactAttendedClasses
-    val percentage = if (conducted == 0) {
-        100.0
-    } else {
-        (attended.toDouble() / conducted.toDouble()) * 100.0
-    }
+    val percentage = if (conducted == 0) 100.0 else (attended.toDouble() / conducted.toDouble()) * 100.0
     val roundedPercentage = percentage.roundToInt()
 
+    val animatedProgress by animateFloatAsState(
+        targetValue = (percentage / 100.0).toFloat().coerceIn(0f, 1f),
+        animationSpec = spring(stiffness = Spring.StiffnessLow),
+        label = "subjectProgress"
+    )
+
     val statusColor = when {
-        percentage >= item.subject.targetPercentage -> SafeGreen
-        percentage >= item.subject.targetPercentage - 5.0 -> WarningAmber
-        else -> DangerRed
+        percentage >= item.subject.targetPercentage -> statusColors.safe
+        percentage >= item.subject.targetPercentage - 5.0 -> statusColors.warning
+        else -> statusColors.danger
     }
     val subjectAccentColor = Color(item.subject.colorHex)
 
@@ -106,14 +100,14 @@ fun SubjectCard(
         onClick = onOpenDetails,
         modifier = modifier.fillMaxWidth(),
         shape = RoundedCornerShape(16.dp),
-        colors = CardDefaults.cardColors(containerColor = SurfaceDark),
-        border = BorderStroke(1.dp, BorderSubtleDark)
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
     ) {
         Column(modifier = Modifier.padding(14.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.Top
+                verticalAlignment = Alignment.CenterVertically
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -128,7 +122,7 @@ fun SubjectCard(
                             text = item.subject.name,
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.SemiBold,
-                            color = TextPrimaryDark,
+                            color = MaterialTheme.colorScheme.onSurface,
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f, fill = false)
@@ -137,12 +131,12 @@ fun SubjectCard(
                             Spacer(modifier = Modifier.width(8.dp))
                             Surface(
                                 shape = RoundedCornerShape(6.dp),
-                                color = AccentPrimary.copy(alpha = 0.16f)
+                                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
                             ) {
                                 Text(
                                     text = "LAB (2x)",
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = AccentPrimary,
+                                    color = MaterialTheme.colorScheme.primary,
                                     fontWeight = FontWeight.Bold,
                                     modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                                 )
@@ -155,18 +149,11 @@ fun SubjectCard(
                         Text(
                             text = metaLine,
                             style = MaterialTheme.typography.bodySmall,
-                            color = TextSecondaryDark,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
                     }
-
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Text(
-                        text = "Tap for bonus (+4/+6), marks & details",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = TextSecondaryDark.copy(alpha = 0.85f)
-                    )
                 }
 
                 Spacer(modifier = Modifier.width(12.dp))
@@ -174,34 +161,46 @@ fun SubjectCard(
                 Column(horizontalAlignment = Alignment.End) {
                     Box(
                         modifier = Modifier
-                            .size(58.dp)
+                            .size(56.dp)
                             .semantics {
                                 contentDescription = "${item.subject.name} attendance $roundedPercentage percent, $attended of $conducted classes"
                             },
                         contentAlignment = Alignment.Center
                     ) {
                         CircularProgressIndicator(
-                            progress = { (percentage / 100.0).toFloat().coerceIn(0f, 1f) },
+                            progress = { animatedProgress },
                             modifier = Modifier.fillMaxSize(),
                             color = statusColor,
-                            trackColor = SurfaceElevatedDark,
+                            trackColor = MaterialTheme.colorScheme.surfaceVariant,
                             strokeWidth = 5.dp
                         )
                         Text(
                             text = "$roundedPercentage%",
                             style = MaterialTheme.typography.labelMedium,
                             fontWeight = FontWeight.Bold,
-                            color = TextPrimaryDark
+                            color = MaterialTheme.colorScheme.onSurface
                         )
                     }
-                    Spacer(modifier = Modifier.height(4.dp))
+                    Spacer(modifier = Modifier.height(2.dp))
                     Text(
                         text = "$attended/$conducted",
                         style = MaterialTheme.typography.labelSmall,
-                        color = TextSecondaryDark
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
             }
+
+            Spacer(modifier = Modifier.height(10.dp))
+
+            LinearProgressIndicator(
+                progress = { animatedProgress },
+                color = statusColor,
+                trackColor = MaterialTheme.colorScheme.surfaceVariant,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(6.dp)
+                    .clip(RoundedCornerShape(3.dp))
+            )
 
             Spacer(modifier = Modifier.height(12.dp))
 
@@ -211,7 +210,7 @@ fun SubjectCard(
             ) {
                 InteractiveActionButton(
                     label = "Present",
-                    activeColor = SafeGreen,
+                    activeColor = statusColors.safe,
                     isSelected = todayStatus == AttendanceStatus.PRESENT,
                     enabled = canMarkToday,
                     onClick = { onMarkAttendance(AttendanceStatus.PRESENT) },
@@ -219,15 +218,15 @@ fun SubjectCard(
                 )
                 InteractiveActionButton(
                     label = "Absent",
-                    activeColor = DangerRed,
+                    activeColor = statusColors.danger,
                     isSelected = todayStatus == AttendanceStatus.ABSENT,
                     enabled = canMarkToday,
                     onClick = { onMarkAttendance(AttendanceStatus.ABSENT) },
                     modifier = Modifier.weight(1f)
                 )
                 InteractiveActionButton(
-                    label = "Cancel",
-                    activeColor = WarningAmber,
+                    label = "No class",
+                    activeColor = statusColors.warning,
                     isSelected = todayStatus == AttendanceStatus.CANCELLED,
                     enabled = canMarkToday,
                     onClick = { onMarkAttendance(AttendanceStatus.CANCELLED) },
@@ -244,19 +243,15 @@ fun SubjectCard(
                     Icon(
                         imageVector = Icons.Default.Lock,
                         contentDescription = "Locked",
-                        tint = LockedSlate,
+                        tint = statusColors.locked,
                         modifier = Modifier.size(14.dp)
                     )
                     Spacer(modifier = Modifier.width(6.dp))
-                    val caption = if (todayStatus == AttendanceStatus.CANCELLED) {
-                        "Today marked: CANCELLED (Locked for today)"
-                    } else {
-                        "Today marked: ${todayStatus.name} (Locked)"
-                    }
+                    val label = if (todayStatus == AttendanceStatus.CANCELLED) "NO CLASS" else todayStatus.name
                     Text(
-                        text = caption,
+                        text = "Today marked: $label (Locked)",
                         style = MaterialTheme.typography.labelSmall,
-                        color = LockedSlate
+                        color = statusColors.locked
                     )
                 }
             }
@@ -283,11 +278,12 @@ private fun InteractiveActionButton(
         label = "buttonScale"
     )
 
+    val surfaceVariant = MaterialTheme.colorScheme.surfaceVariant
     val containerColor by animateColorAsState(
         targetValue = when {
-            isSelected -> activeColor.copy(alpha = 0.25f)
-            !enabled -> SurfaceElevatedDark.copy(alpha = 0.45f)
-            else -> SurfaceElevatedDark
+            isSelected -> activeColor.copy(alpha = 0.22f)
+            !enabled -> surfaceVariant.copy(alpha = 0.5f)
+            else -> surfaceVariant
         },
         label = "buttonContainer"
     )
@@ -295,8 +291,8 @@ private fun InteractiveActionButton(
     val contentColor by animateColorAsState(
         targetValue = when {
             isSelected -> activeColor
-            !enabled -> TextSecondaryDark.copy(alpha = 0.55f)
-            else -> TextPrimaryDark
+            !enabled -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f)
+            else -> MaterialTheme.colorScheme.onSurface
         },
         label = "buttonContent"
     )
@@ -321,8 +317,8 @@ private fun InteractiveActionButton(
             1.dp,
             when {
                 isSelected -> activeColor
-                !enabled -> BorderSubtleDark.copy(alpha = 0.35f)
-                else -> BorderSubtleDark
+                !enabled -> MaterialTheme.colorScheme.outline.copy(alpha = 0.4f)
+                else -> MaterialTheme.colorScheme.outline
             }
         ),
         colors = ButtonDefaults.outlinedButtonColors(

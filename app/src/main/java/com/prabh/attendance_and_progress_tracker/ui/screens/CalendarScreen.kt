@@ -39,6 +39,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import com.prabh.attendance_and_progress_tracker.ui.theme.AccentPrimary
+import com.prabh.attendance_and_progress_tracker.ui.theme.AppTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -124,22 +125,22 @@ fun CalendarScreen(
     val existingHoliday = state.holidays.firstOrNull { it.epochDay == selectedEpochDay }
 
     Scaffold(
-        containerColor = BackgroundDark,
+        containerColor = MaterialTheme.colorScheme.background,
         topBar = {
             TopAppBar(
                 title = {
-                    Text("Attendance Calendar", color = TextPrimaryDark, fontWeight = FontWeight.Bold)
+                    Text("Attendance Calendar", color = MaterialTheme.colorScheme.onBackground, fontWeight = FontWeight.Bold)
                 },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Filled.ArrowBack,
                             contentDescription = "Back",
-                            tint = TextPrimaryDark
+                            tint = MaterialTheme.colorScheme.onBackground
                         )
                     }
                 },
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = BackgroundDark)
+                colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background)
             )
         }
     ) { innerPadding ->
@@ -368,20 +369,20 @@ fun CalendarScreen(
                     val statusText = when (log?.status) {
                         AttendanceStatus.PRESENT -> "Attended"
                         AttendanceStatus.ABSENT -> "Missed"
-                        AttendanceStatus.CANCELLED -> "Cancelled"
+                        AttendanceStatus.CANCELLED -> "No class"
                         null -> "Not logged"
                     }
                     val statusColor = when (log?.status) {
-                        AttendanceStatus.PRESENT -> SafeGreen
-                        AttendanceStatus.ABSENT -> DangerRed
-                        AttendanceStatus.CANCELLED -> WarningAmber
-                        null -> TextSecondaryDark
+                        AttendanceStatus.PRESENT -> AppTheme.status.safe
+                        AttendanceStatus.ABSENT -> AppTheme.status.danger
+                        AttendanceStatus.CANCELLED -> AppTheme.status.warning
+                        null -> MaterialTheme.colorScheme.onSurfaceVariant
                     }
 
                     Card(
                         modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(12.dp),
-                        colors = CardDefaults.cardColors(containerColor = SurfaceDark),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                         border = BorderStroke(1.dp, dotColor.copy(alpha = 0.5f))
                     ) {
                         Row(
@@ -467,7 +468,7 @@ fun CalendarScreen(
             },
             dismissButton = {
                 TextButton(onClick = { showHolidayDialog = false }) {
-                    Text("Cancel", color = AccentPrimary)
+                    Text("Cancel", color = MaterialTheme.colorScheme.primary)
                 }
             }
         )

@@ -81,24 +81,15 @@ fun WeeklyTimetableScreen(
     }
 
     Scaffold(
-        containerColor = BackgroundDark,
+        containerColor = MaterialTheme.colorScheme.background,
         topBar = {
             TopAppBar(
                 title = {
                     Text(
                         text = "Weekly Timetable (Mon–Fri)",
-                        color = TextPrimaryDark,
+                        color = MaterialTheme.colorScheme.onBackground,
                         fontWeight = FontWeight.Bold
                     )
-                },
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = "Back",
-                            tint = TextPrimaryDark
-                        )
-                    }
                 },
                 actions = {
                     FilterChip(
@@ -108,7 +99,7 @@ fun WeeklyTimetableScreen(
                         modifier = Modifier.padding(end = 12.dp)
                     )
                 },
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = BackgroundDark)
+                colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background)
             )
         }
     ) { innerPadding ->
@@ -124,14 +115,14 @@ fun WeeklyTimetableScreen(
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
                         text = "Lec",
-                        color = TextSecondaryDark,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                         fontWeight = FontWeight.SemiBold,
                         modifier = Modifier.width(56.dp)
                     )
                     days.forEach { (_, label) ->
                         Text(
                             text = label,
-                            color = TextPrimaryDark,
+                            color = MaterialTheme.colorScheme.onBackground,
                             fontWeight = FontWeight.Bold,
                             modifier = Modifier.width(136.dp)
                         )
@@ -145,7 +136,7 @@ fun WeeklyTimetableScreen(
                     Card(
                         modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(8.dp),
-                        colors = CardDefaults.cardColors(containerColor = SurfaceElevatedDark)
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
                     ) {
                         Text(
                             text = "Lunch Break ($lunchWindowLabel)",
@@ -159,7 +150,7 @@ fun WeeklyTimetableScreen(
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
                         text = "L$lectureNum",
-                        color = TextSecondaryDark,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                         fontWeight = FontWeight.SemiBold,
                         modifier = Modifier
                             .width(56.dp)
@@ -178,7 +169,7 @@ fun WeeklyTimetableScreen(
                                 .height(68.dp),
                             shape = RoundedCornerShape(10.dp),
                             colors = CardDefaults.cardColors(
-                                containerColor = if (slot != null) SurfaceDark else SurfaceElevatedDark.copy(alpha = 0.45f)
+                                containerColor = if (slot != null) MaterialTheme.colorScheme.surface else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
                             )
                         ) {
                             Row(modifier = Modifier.fillMaxSize()) {
@@ -199,7 +190,7 @@ fun WeeklyTimetableScreen(
                                     if (slot != null && subject != null) {
                                         Text(
                                             text = subject.name,
-                                            color = TextPrimaryDark,
+                                            color = MaterialTheme.colorScheme.onSurface,
                                             style = MaterialTheme.typography.bodyMedium,
                                             fontWeight = FontWeight.SemiBold,
                                             maxLines = 1,
@@ -207,7 +198,7 @@ fun WeeklyTimetableScreen(
                                         )
                                         Text(
                                             text = slot.roomLocation.ifBlank { subject.roomLocation }.ifBlank { "—" },
-                                            color = TextSecondaryDark,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                                             style = MaterialTheme.typography.labelSmall,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
@@ -215,7 +206,7 @@ fun WeeklyTimetableScreen(
                                     } else {
                                         Text(
                                             text = "Free",
-                                            color = TextSecondaryDark,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                                             style = MaterialTheme.typography.labelSmall
                                         )
                                     }
