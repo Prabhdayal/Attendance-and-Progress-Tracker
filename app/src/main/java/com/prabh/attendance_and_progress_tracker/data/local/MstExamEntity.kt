@@ -11,7 +11,7 @@ import androidx.room.PrimaryKey
         ForeignKey(
             entity = SubjectEntity::class,
             parentColumns = ["id"],
-            ["subjectId"],
+            childColumns = ["subjectId"],
             onDelete = ForeignKey.CASCADE
         )
     ],

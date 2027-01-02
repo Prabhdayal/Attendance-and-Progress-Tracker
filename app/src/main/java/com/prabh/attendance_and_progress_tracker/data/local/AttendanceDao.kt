@@ -9,12 +9,37 @@ import androidx.room.Update
 import kotlinx.coroutines.flow.Flow
 
 @Dao
-interface AttendanceDao{
+interface AttendanceDao {
     @Query("SELECT * FROM subjects ORDER BY name ASC")
     fun observeAllSubjects(): Flow<List<SubjectEntity>>
 
+    @Query("SELECT * FROM subjects ORDER BY id ASC")
+    suspend fun getAllSubjects(): List<SubjectEntity>
+
     @Insert(onConflict = OnConflictStrategy.ABORT)
     suspend fun insertSubject(subject: SubjectEntity): Long
+
+    @Query(
+        """
+            UPDATE subjects
+            SET name = :name,
+                code = :code,
+                roomLocation = :roomLocation,
+                colorHex = :colorHex,
+                targetPercentage = :targetPercentage,
+                isLab = :isLab
+            WHERE id = :subjectId
+        """
+    )
+    suspend fun updateSubjectDetails(
+        subjectId: Long,
+        name: String,
+        code: String,
+        roomLocation: String,
+        colorHex: Long,
+        targetPercentage: Double,
+        isLab: Boolean
+    )
 
     @Query(
         """
@@ -35,12 +60,22 @@ interface AttendanceDao{
         quiz2: Double?,
         assignment: Double?
     )
+
     // --- Attendance Logs (Immutable once inserted) ---
     @Query("SELECT * FROM attendance_logs WHERE subjectId = :subjectId ORDER BY epochDay DESC, id DESC")
     fun observeLogsForSubject(subjectId: Long): Flow<List<AttendanceLogEntity>>
 
     @Query("SELECT * FROM attendance_logs ORDER BY epochDay DESC, id DESC")
     fun observeAllLogs(): Flow<List<AttendanceLogEntity>>
+
+    @Query("SELECT * FROM attendance_logs ORDER BY epochDay DESC, id DESC")
+    suspend fun getAllLogs(): List<AttendanceLogEntity>
+
+    @Query("SELECT * FROM attendance_logs WHERE subjectId = :subjectId AND epochDay = :epochDay LIMIT 1")
+    suspend fun getAttendanceLog(subjectId: Long, epochDay: Long): AttendanceLogEntity?
+
+    @Query("DELETE FROM attendance_logs WHERE subjectId = :subjectId AND epochDay = :epochDay")
+    suspend fun deleteAttendanceLog(subjectId: Long, epochDay: Long)
 
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertAttendanceLog(log: AttendanceLogEntity): Long
@@ -55,6 +90,9 @@ interface AttendanceDao{
     @Query("SELECT * FROM timetable ORDER BY dayOfWeek ASC, startMinutesOfDay ASC")
     fun observeAllSlots(): Flow<List<TimetableEntity>>
 
+    @Query("SELECT * FROM timetable ORDER BY dayOfWeek ASC, startMinutesOfDay ASC")
+    suspend fun getAllSlots(): List<TimetableEntity>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertTimetableSlot(slot: TimetableEntity): Long
 
@@ -62,11 +100,20 @@ interface AttendanceDao{
     @Query("SELECT * FROM mst_exams ORDER BY examEpochDay ASC")
     fun observeAllMstExams(): Flow<List<MstExamEntity>>
 
+    @Query("SELECT * FROM mst_exams ORDER BY examEpochDay ASC")
+    suspend fun getAllMstExams(): List<MstExamEntity>
+
     @Query("SELECT * FROM mst_exams WHERE examEpochDay = :epochDay")
     suspend fun getExamsOnDate(epochDay: Long): List<MstExamEntity>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertMstExam(exam: MstExamEntity): Long
+
+    @Update
+    suspend fun updateMstExam(exam: MstExamEntity)
+
+    @Delete
+    suspend fun deleteMstExam(exam: MstExamEntity)
 
     @Update
     suspend fun updateTimetableSlot(slot: TimetableEntity)
@@ -85,4 +132,24 @@ interface AttendanceDao{
 
     @Query("DELETE FROM mst_exams WHERE subjectId = :subjectId")
     suspend fun deleteMstExamsForSubject(subjectId: Long)
+
+
+    // --- Bulk Backup Replace Helpers ---
+    @Query("DELETE FROM attendance_logs")
+    suspend fun deleteAllLogs()
+
+    @Query("DELETE FROM mst_exams")
+    suspend fun deleteAllMstExams()
+
+    @Query("DELETE FROM timetable")
+    suspend fun deleteAllTimetableSlots()
+
+    @Query("DELETE FROM subjects")
+    suspend fun deleteAllSubjects()
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertTimetableSlots(slots: List<TimetableEntity>)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertMstExams(exams: List<MstExamEntity>)
 }

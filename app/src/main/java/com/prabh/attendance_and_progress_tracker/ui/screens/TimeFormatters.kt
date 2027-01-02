@@ -5,11 +5,45 @@ import java.util.Locale
 const val DEFAULT_LUNCH_START_MINUTES = 13 * 60 + 35 // 01:35 PM (815)
 const val DEFAULT_LUNCH_END_MINUTES = 14 * 60 + 30   // 02:30 PM (870)
 
-fun defaultMinutesForLecture(lectureNumber: Int): Int {
+fun defaultMinutesForLecture(lectureNumber: Int, lunchEndMinutes: Int = DEFAULT_LUNCH_END_MINUTES): Int {
     val clamped = lectureNumber.coerceIn(1, 8)
     val baseStart = 9 * 60 // 09:00 AM (540)
-    val postLunchOffset = if (clamped >= 6) 55 else 0 // 55-min lunch (01:35 PM - 02:30 PM) after Lec 5
-    return baseStart + ((clamped - 1) * 55) + postLunchOffset
+    return if (clamped <= 5) {
+        baseStart + (clamped - 1) * 55
+    } else {
+        lunchEndMinutes + (clamped - 6) * 55
+    }
+}
+
+fun formatLunchWindow(startMinutes: Int, endMinutes: Int, use12Hour: Boolean = true): String {
+    val duration = (endMinutes - startMinutes).coerceAtLeast(1)
+    return formatSlotTimeRange(startMinutes, duration, use12Hour)
+}
+
+fun parseTimeStringToMinutes(input: String, use12Hour: Boolean = true): Int? {
+    val trimmed = input.trim().uppercase(Locale.US)
+    val isPm = trimmed.contains("PM")
+    val isAm = trimmed.contains("AM")
+    val cleanStr = trimmed.replace("PM", "").replace("AM", "").trim()
+    val parts = cleanStr.split(":")
+    if (parts.size != 2) return null
+    val hourRaw = parts[0].toIntOrNull() ?: return null
+    val minuteRaw = parts[1].toIntOrNull() ?: return null
+    if (minuteRaw !in 0..59) return null
+
+    if (use12Hour || isPm || isAm) {
+        if (hourRaw !in 1..12) return null
+        val hour24 = when {
+            !isPm && hourRaw == 12 -> 0
+            isPm && hourRaw == 12 -> 12
+            isPm -> hourRaw + 12
+            else -> hourRaw
+        }
+        return hour24 * 60 + minuteRaw
+    } else {
+        if (hourRaw !in 0..23) return null
+        return hourRaw * 60 + minuteRaw
+    }
 }
 
 fun formatSingleTime12Hour(totalMinutes: Int, use12Hour: Boolean = true): String {

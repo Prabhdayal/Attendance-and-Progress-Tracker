@@ -4,25 +4,37 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.prabh.attendance_and_progress_tracker.data.local.AppPreferences
+import com.prabh.attendance_and_progress_tracker.data.local.AssignmentEntity
 import com.prabh.attendance_and_progress_tracker.data.local.AttendanceLogEntity
 import com.prabh.attendance_and_progress_tracker.data.local.AttendanceStatus
+import com.prabh.attendance_and_progress_tracker.data.local.HolidayDao
+import com.prabh.attendance_and_progress_tracker.data.local.HolidayEntity
 import com.prabh.attendance_and_progress_tracker.data.local.MstExamEntity
 import com.prabh.attendance_and_progress_tracker.data.local.SubjectEntity
 import com.prabh.attendance_and_progress_tracker.data.local.TimetableEntity
 import com.prabh.attendance_and_progress_tracker.data.repository.AttendanceRepository
 import com.prabh.attendance_and_progress_tracker.domain.AttendanceCalculator
 import com.prabh.attendance_and_progress_tracker.domain.AttendanceSummary
+import com.prabh.attendance_and_progress_tracker.domain.MorningCheckInDecision
+import com.prabh.attendance_and_progress_tracker.domain.MorningCheckInEvaluator
 import com.prabh.attendance_and_progress_tracker.domain.SemesterType
+import com.prabh.attendance_and_progress_tracker.ui.screens.DEFAULT_LUNCH_END_MINUTES
+import com.prabh.attendance_and_progress_tracker.ui.screens.DEFAULT_LUNCH_START_MINUTES
 import com.prabh.attendance_and_progress_tracker.ui.screens.defaultMinutesForLecture
+import com.prabh.attendance_and_progress_tracker.ui.screens.formatLunchWindow
+import com.prabh.attendance_and_progress_tracker.ui.theme.SubjectColorPalette
+import com.prabh.attendance_and_progress_tracker.ui.theme.nextDistinctSubjectColorHex
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
 import java.time.LocalDate
+import java.time.LocalTime
 
 data class SubjectDashboardItem(
     val subject: SubjectEntity,
@@ -40,14 +52,21 @@ data class AttendanceUiState(
     val allLogs: List<AttendanceLogEntity> = emptyList(),
     val timetableSlots: List<TimetableEntity> = emptyList(),
     val mstExams: List<MstExamEntity> = emptyList(),
+    val holidays: List<HolidayEntity> = emptyList(),
+    val allAssignments: List<AssignmentEntity> = emptyList(),
     val semesterNumber: Int = 5,
     val semesterType: SemesterType = SemesterType.ODD,
-    val overallPercentage: Double = 100.0
+    val overallPercentage: Double = 100.0,
+    val overallSummary: AttendanceSummary = AttendanceSummary(0, 0, 100.0, 0, 0),
+    val currentDate: LocalDate = LocalDate.now(),
+    val isLoaded: Boolean = false
 )
 
 class AttendanceViewModel(
     private val repository: AttendanceRepository,
-    private val preferences: AppPreferences
+    private val holidayDao: HolidayDao,
+    private val preferences: AppPreferences,
+    private val onScheduleChanged: (() -> Unit)? = null
 ) : ViewModel() {
 
     private val semesterNumberFlow = MutableStateFlow(preferences.getSemesterNumber())
@@ -56,25 +75,47 @@ class AttendanceViewModel(
     )
 
     private val use12HourClockFlow = MutableStateFlow(preferences.isUse12HourClock())
+    private val currentDateFlow = MutableStateFlow(LocalDate.now())
+    private val themeModeFlow = MutableStateFlow(preferences.getThemeMode())
 
     val use12HourClock: StateFlow<Boolean> = use12HourClockFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), preferences.isUse12HourClock())
 
-    val persistedUse12HourClock: StateFlow<Boolean> = use12HourClockFlow
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), preferences.isUse12HourClock())
+    val themeMode: StateFlow<String> = themeModeFlow.asStateFlow()
+
+    fun setThemeMode(mode: String) {
+        preferences.setThemeMode(mode)
+        themeModeFlow.value = preferences.getThemeMode()
+    }
+
+    fun refreshCurrentDate() {
+        val now = LocalDate.now()
+        if (currentDateFlow.value != now) {
+            currentDateFlow.value = now
+        }
+    }
 
     fun setUse12HourClock(enabled: Boolean) {
         preferences.setUse12HourClock(enabled)
         use12HourClockFlow.value = enabled
     }
 
+    fun selectSemester(semesterNumber: Int) {
+        setSemesterNumber(semesterNumber)
+    }
+
     val uiState: StateFlow<AttendanceUiState> = combine(
-        repository.observeSubjects(),
-        repository.observeAllLogs(),
-        repository.observeAllSlots(),
-        repository.observeMstExams(),
-        semesterNumberFlow,
-        semesterTypeFlow
+        listOf(
+            repository.observeSubjects(),
+            repository.observeAllLogs(),
+            repository.observeAllSlots(),
+            repository.observeMstExams(),
+            holidayDao.observeAll(),
+            repository.observeAllAssignments(),
+            semesterNumberFlow,
+            semesterTypeFlow,
+            currentDateFlow
+        )
     ) { values ->
         @Suppress("UNCHECKED_CAST")
         val subjects = values[0] as List<SubjectEntity>
@@ -84,10 +125,13 @@ class AttendanceViewModel(
         val slots = values[2] as List<TimetableEntity>
         @Suppress("UNCHECKED_CAST")
         val exams = values[3] as List<MstExamEntity>
-        val semesterNumber = values[4] as Int
-        val semesterType = values[5] as SemesterType
-
-        val today = LocalDate.now()
+        @Suppress("UNCHECKED_CAST")
+        val holidays = values[4] as List<HolidayEntity>
+        @Suppress("UNCHECKED_CAST")
+        val assignments = values[5] as List<AssignmentEntity>
+        val semesterNumber = values[6] as Int
+        val semesterType = values[7] as SemesterType
+        val today = values[8] as LocalDate
         val todayEpochDay = today.toEpochDay()
         val todayDayOfWeek = today.dayOfWeek.value // 1 = Mon .. 7 = Sun
 
@@ -96,22 +140,24 @@ class AttendanceViewModel(
 
         val items = subjects.map { subject ->
             val subjectLogs = logsBySubject[subject.id].orEmpty()
+            val classWeight = if (subject.isLab) 2 else 1
             val summary = AttendanceCalculator.calculateAttendance(
                 logs = subjectLogs,
                 targetPercentage = subject.targetPercentage,
                 semesterType = semesterType,
-                applyMstBenefits = true
+                applyMstBenefits = true,
+                classWeight = classWeight
             )
 
-            // Exact conducted & attended classes without semester +4 / +6 bonus
-            val exactAttended = subjectLogs.count {
-                it.status == AttendanceStatus.PRESENT || it.isMstBenefit
-            }
-            val exactConducted = subjectLogs.count {
-                it.status == AttendanceStatus.PRESENT ||
-                        it.status == AttendanceStatus.ABSENT ||
-                        it.isMstBenefit
-            }
+            val rawSummary = AttendanceCalculator.calculateAttendance(
+                logs = subjectLogs,
+                targetPercentage = subject.targetPercentage,
+                semesterType = semesterType,
+                applyMstBenefits = false,
+                classWeight = classWeight
+            )
+            val exactAttended = rawSummary.attendedClasses
+            val exactConducted = rawSummary.conductedClasses
 
             // No internal marks for lab subjects
             val internalTotal = if (subject.isLab) {
@@ -120,10 +166,15 @@ class AttendanceViewModel(
                 AttendanceCalculator.calculateInternalMarks(subject)
             }
 
-            val todaySubjectSlots = slotsBySubject[subject.id]
-                .orEmpty()
-                .filter { it.dayOfWeek == todayDayOfWeek }
-                .sortedBy { it.startMinutesOfDay }
+            val isTodayHoliday = holidays.any { it.epochDay == todayEpochDay }
+            val todaySubjectSlots = if (isTodayHoliday) {
+                emptyList()
+            } else {
+                slotsBySubject[subject.id]
+                    .orEmpty()
+                    .filter { it.dayOfWeek == todayDayOfWeek }
+                    .sortedBy { it.startMinutesOfDay }
+            }
 
             val todayLog = subjectLogs.firstOrNull { it.epochDay == todayEpochDay }
 
@@ -142,20 +193,26 @@ class AttendanceViewModel(
 
         val totalAttended = items.sumOf { it.exactAttendedClasses }
         val totalConducted = items.sumOf { it.exactConductedClasses }
-        val overallPercent = if (totalConducted == 0) {
-            100.0
-        } else {
-            (totalAttended.toDouble() / totalConducted.toDouble()) * 100.0
-        }
+        val overallTarget = if (items.isEmpty()) 75.0 else items.minOf { it.subject.targetPercentage }
+        val overallSummary = AttendanceCalculator.summarizeCounts(
+            attended = totalAttended,
+            conducted = totalConducted,
+            targetPercentage = overallTarget
+        )
 
         AttendanceUiState(
             subjects = items,
             allLogs = logs,
             timetableSlots = slots,
             mstExams = exams,
+            holidays = holidays,
+            allAssignments = assignments,
             semesterNumber = semesterNumber,
             semesterType = semesterType,
-            overallPercentage = overallPercent
+            overallPercentage = overallSummary.percentage,
+            overallSummary = overallSummary,
+            currentDate = today,
+            isLoaded = true
         )
     }.stateIn(
         scope = viewModelScope,
@@ -169,6 +226,44 @@ class AttendanceViewModel(
             }
         )
     )
+
+    fun toggleHoliday(epochDay: Long, label: String = "Holiday") {
+        viewModelScope.launch {
+            val exists = uiState.value.holidays.any { it.epochDay == epochDay }
+            if (exists) {
+                holidayDao.deleteByEpochDay(epochDay)
+            } else {
+                holidayDao.upsert(
+                    HolidayEntity(
+                        epochDay = epochDay,
+                        label = label,
+                        isFromDeviceCalendar = false
+                    )
+                )
+            }
+            onScheduleChanged?.invoke()
+        }
+    }
+
+    fun setHoliday(epochDay: Long, label: String) {
+        viewModelScope.launch {
+            holidayDao.upsert(
+                HolidayEntity(
+                    epochDay = epochDay,
+                    label = label.ifBlank { "Holiday" },
+                    isFromDeviceCalendar = false
+                )
+            )
+            onScheduleChanged?.invoke()
+        }
+    }
+
+    fun removeHoliday(epochDay: Long) {
+        viewModelScope.launch {
+            holidayDao.deleteByEpochDay(epochDay)
+            onScheduleChanged?.invoke()
+        }
+    }
 
     fun setSemesterType(type: SemesterType) {
         val nextSem = if (type == SemesterType.EVEN) {
@@ -188,51 +283,429 @@ class AttendanceViewModel(
         return type
     }
 
-    private val lunchStartMinutesFlow = MutableStateFlow(815) // 01:35 PM
-    private val lunchEndMinutesFlow = MutableStateFlow(870)   // 02:30 PM
+    private val lunchStartMinutesFlow = MutableStateFlow(preferences.getLunchStartMinutes())
+    private val lunchEndMinutesFlow = MutableStateFlow(preferences.getLunchEndMinutes())
 
     val lunchWindow: StateFlow<Pair<Int, Int>> = combine(
         lunchStartMinutesFlow,
         lunchEndMinutesFlow
     ) { start, end -> start to end }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), 815 to 870)
+        .stateIn(
+            viewModelScope,
+            SharingStarted.WhileSubscribed(5_000),
+            preferences.getLunchStartMinutes() to preferences.getLunchEndMinutes()
+        )
+
+    val lunchWindowLabel: StateFlow<String> = combine(
+        lunchWindow,
+        use12HourClock
+    ) { (start, end), use12H ->
+        formatLunchWindow(start, end, use12H)
+    }.stateIn(
+        viewModelScope,
+        SharingStarted.WhileSubscribed(5_000),
+        formatLunchWindow(preferences.getLunchStartMinutes(), preferences.getLunchEndMinutes(), preferences.isUse12HourClock())
+    )
 
     fun setLunchWindow(startMinutes: Int, endMinutes: Int) {
         if (endMinutes > startMinutes) {
-            lunchStartMinutesFlow.value = startMinutes
-            lunchEndMinutesFlow.value = endMinutes
+            preferences.setLunchWindow(startMinutes, endMinutes)
+            lunchStartMinutesFlow.value = preferences.getLunchStartMinutes()
+            lunchEndMinutesFlow.value = preferences.getLunchEndMinutes()
         }
     }
 
-    // MST exams can occur during lunch time, so no lunch check is applied
+    fun countSlotsOverlappingLunch(startMinutes: Int, endMinutes: Int): Int {
+        return uiState.value.timetableSlots.count { slot ->
+            val slotEnd = slot.startMinutesOfDay + slot.durationMinutes
+            slot.startMinutesOfDay < endMinutes && slotEnd > startMinutes
+        }
+    }
+
+    private val checkInEnabledFlow = MutableStateFlow(preferences.isCheckInEnabled())
+    val checkInEnabled: StateFlow<Boolean> = checkInEnabledFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), preferences.isCheckInEnabled())
+
+    private val checkInTimeMinutesFlow = MutableStateFlow(preferences.getCheckInTimeMinutes())
+    val checkInTimeMinutes: StateFlow<Int> = checkInTimeMinutesFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), preferences.getCheckInTimeMinutes())
+
+    private val checkInTimeoutMinutesFlow = MutableStateFlow(preferences.getCheckInTimeoutMinutes())
+    val checkInTimeoutMinutes: StateFlow<Int> = checkInTimeoutMinutesFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), preferences.getCheckInTimeoutMinutes())
+
+    private val _showCheckInDialog = MutableStateFlow(false)
+    val showCheckInDialog: StateFlow<Boolean> = _showCheckInDialog.asStateFlow()
+
+    private val _checkInWindowExpired = MutableStateFlow(false)
+    val checkInWindowExpired: StateFlow<Boolean> = _checkInWindowExpired.asStateFlow()
+
+    private var snoozedCheckInEpochDay: Long? = null
+
+    fun setCheckInEnabled(enabled: Boolean) {
+        preferences.setCheckInEnabled(enabled)
+        checkInEnabledFlow.value = enabled
+        if (!enabled) {
+            _showCheckInDialog.value = false
+            _checkInWindowExpired.value = false
+        }
+        onScheduleChanged?.invoke()
+    }
+
+    fun setCheckInTimeMinutes(minutes: Int) {
+        val clamped = minutes.coerceIn(0, 1439)
+        preferences.setCheckInTimeMinutes(clamped)
+        checkInTimeMinutesFlow.value = clamped
+        onScheduleChanged?.invoke()
+    }
+
+    fun setCheckInTimeoutMinutes(minutes: Int) {
+        val clamped = minutes.coerceIn(1, 180)
+        preferences.setCheckInTimeoutMinutes(clamped)
+        checkInTimeoutMinutesFlow.value = clamped
+        onScheduleChanged?.invoke()
+    }
+
+    // --- Reminder Engine Settings ---
+    private val classRemindersEnabledFlow = MutableStateFlow(preferences.isClassRemindersEnabled())
+    val classRemindersEnabled: StateFlow<Boolean> = classRemindersEnabledFlow.asStateFlow()
+
+    private val mstRemindersEnabledFlow = MutableStateFlow(preferences.isMstRemindersEnabled())
+    val mstRemindersEnabled: StateFlow<Boolean> = mstRemindersEnabledFlow.asStateFlow()
+
+    private val mstReminderTimeMinutesFlow = MutableStateFlow(preferences.getMstReminderTimeMinutes())
+    val mstReminderTimeMinutes: StateFlow<Int> = mstReminderTimeMinutesFlow.asStateFlow()
+
+    private val labRemindersEnabledFlow = MutableStateFlow(preferences.isLabRemindersEnabled())
+    val labRemindersEnabled: StateFlow<Boolean> = labRemindersEnabledFlow.asStateFlow()
+
+    private val labReminderTimeMinutesFlow = MutableStateFlow(preferences.getLabReminderTimeMinutes())
+    val labReminderTimeMinutes: StateFlow<Int> = labReminderTimeMinutesFlow.asStateFlow()
+
+    private val assignmentRemindersEnabledFlow = MutableStateFlow(preferences.isAssignmentRemindersEnabled())
+    val assignmentRemindersEnabled: StateFlow<Boolean> = assignmentRemindersEnabledFlow.asStateFlow()
+
+    private val assignmentReminderTimeMinutesFlow = MutableStateFlow(preferences.getAssignmentReminderTimeMinutes())
+    val assignmentReminderTimeMinutes: StateFlow<Int> = assignmentReminderTimeMinutesFlow.asStateFlow()
+
+    private val assignmentLeadDaysFirstFlow = MutableStateFlow(preferences.getAssignmentLeadDaysFirst())
+    val assignmentLeadDaysFirst: StateFlow<Int> = assignmentLeadDaysFirstFlow.asStateFlow()
+
+    private val assignmentLeadDaysSecondFlow = MutableStateFlow(preferences.getAssignmentLeadDaysSecond())
+    val assignmentLeadDaysSecond: StateFlow<Int> = assignmentLeadDaysSecondFlow.asStateFlow()
+
+    private val mstMaxMarksFlow = MutableStateFlow(preferences.getMstMaxMarks())
+    val mstMaxMarks: StateFlow<Double> = mstMaxMarksFlow.asStateFlow()
+
+    fun setClassRemindersEnabled(enabled: Boolean) {
+        preferences.setClassRemindersEnabled(enabled)
+        classRemindersEnabledFlow.value = enabled
+        onScheduleChanged?.invoke()
+    }
+
+    fun setMstRemindersEnabled(enabled: Boolean) {
+        preferences.setMstRemindersEnabled(enabled)
+        mstRemindersEnabledFlow.value = enabled
+        onScheduleChanged?.invoke()
+    }
+
+    fun setMstReminderTimeMinutes(minutes: Int) {
+        preferences.setMstReminderTimeMinutes(minutes)
+        mstReminderTimeMinutesFlow.value = preferences.getMstReminderTimeMinutes()
+        onScheduleChanged?.invoke()
+    }
+
+    fun setLabRemindersEnabled(enabled: Boolean) {
+        preferences.setLabRemindersEnabled(enabled)
+        labRemindersEnabledFlow.value = enabled
+        onScheduleChanged?.invoke()
+    }
+
+    fun setLabReminderTimeMinutes(minutes: Int) {
+        preferences.setLabReminderTimeMinutes(minutes)
+        labReminderTimeMinutesFlow.value = preferences.getLabReminderTimeMinutes()
+        onScheduleChanged?.invoke()
+    }
+
+    fun setAssignmentRemindersEnabled(enabled: Boolean) {
+        preferences.setAssignmentRemindersEnabled(enabled)
+        assignmentRemindersEnabledFlow.value = enabled
+        onScheduleChanged?.invoke()
+    }
+
+    fun setAssignmentReminderTimeMinutes(minutes: Int) {
+        preferences.setAssignmentReminderTimeMinutes(minutes)
+        assignmentReminderTimeMinutesFlow.value = preferences.getAssignmentReminderTimeMinutes()
+        onScheduleChanged?.invoke()
+    }
+
+    fun setAssignmentLeadDays(firstDays: Int, secondDays: Int) {
+        preferences.setAssignmentLeadDaysFirst(firstDays)
+        preferences.setAssignmentLeadDaysSecond(secondDays)
+        assignmentLeadDaysFirstFlow.value = preferences.getAssignmentLeadDaysFirst()
+        assignmentLeadDaysSecondFlow.value = preferences.getAssignmentLeadDaysSecond()
+        onScheduleChanged?.invoke()
+    }
+
+    fun setMstMaxMarks(maxMarks: Double) {
+        preferences.setMstMaxMarks(maxMarks)
+        mstMaxMarksFlow.value = preferences.getMstMaxMarks()
+    }
+
+    fun upsertAssignment(
+        subjectId: Long,
+        assignmentNumber: Int,
+        title: String,
+        dueEpochDay: Long?,
+        isSubmitted: Boolean,
+        marks: Double?
+    ) {
+        val number = assignmentNumber.coerceIn(1, 4)
+        viewModelScope.launch {
+            val existing = uiState.value.allAssignments.firstOrNull {
+                it.subjectId == subjectId && it.assignmentNumber == number
+            }
+            repository.upsertAssignment(
+                AssignmentEntity(
+                    id = existing?.id ?: 0L,
+                    subjectId = subjectId,
+                    assignmentNumber = number,
+                    title = title.trim(),
+                    dueEpochDay = dueEpochDay,
+                    isSubmitted = isSubmitted,
+                    marks = marks
+                )
+            )
+            onScheduleChanged?.invoke()
+        }
+    }
+
+    fun assignUniqueColorsToSubjects() {
+        viewModelScope.launch {
+            val sorted = uiState.value.subjects.map { it.subject }.sortedBy { it.id }
+            sorted.forEachIndexed { index, subject ->
+                val targetColor = SubjectColorPalette[index % SubjectColorPalette.size]
+                if (subject.colorHex != targetColor) {
+                    repository.updateSubjectDetails(
+                        subjectId = subject.id,
+                        name = subject.name,
+                        code = subject.code,
+                        roomLocation = subject.roomLocation,
+                        colorHex = targetColor,
+                        targetPercentage = subject.targetPercentage,
+                        isLab = subject.isLab
+                    )
+                }
+            }
+        }
+    }
+
+    private var checkedInitialDuplicateColors = false
+    fun autoFixDuplicateDefaultColorsIfNeeded() {
+        if (checkedInitialDuplicateColors || !uiState.value.isLoaded) return
+        val subjects = uiState.value.subjects.map { it.subject }
+        if (subjects.size <= 1) {
+            checkedInitialDuplicateColors = true
+            return
+        }
+        val defaultBlue = 0xFF4F8EF7L
+        val allSameDefault = subjects.all { it.colorHex == defaultBlue }
+        checkedInitialDuplicateColors = true
+        if (allSameDefault) {
+            assignUniqueColorsToSubjects()
+        }
+    }
+
+    fun resetCheckInDefaults() {
+        setCheckInEnabled(true)
+        setCheckInTimeMinutes(AppPreferences.DEFAULT_CHECK_IN_TIME_MINUTES)
+        setCheckInTimeoutMinutes(AppPreferences.DEFAULT_CHECK_IN_TIMEOUT_MINUTES)
+    }
+
+    fun evaluateMorningCheckIn(
+        currentDate: LocalDate = LocalDate.now(),
+        currentMinutesOfDay: Int = LocalTime.now().hour * 60 + LocalTime.now().minute
+    ) {
+        val state = uiState.value
+        val todayEpochDay = currentDate.toEpochDay()
+        val dayOfWeek = currentDate.dayOfWeek.value // 1 = Mon ... 5 = Fri
+        val hasClassesToday = state.timetableSlots.any { it.dayOfWeek == dayOfWeek }
+        val isHolidayToday = state.holidays.any { it.epochDay == todayEpochDay }
+        val hasMstExamToday = state.mstExams.any { it.examEpochDay == todayEpochDay }
+
+        val decision = MorningCheckInEvaluator.evaluate(
+            isLoaded = state.isLoaded,
+            isEnabled = preferences.isCheckInEnabled(),
+            dayOfWeek = dayOfWeek,
+            todayEpochDay = todayEpochDay,
+            hasClassesToday = hasClassesToday,
+            isHolidayToday = isHolidayToday,
+            hasMstExamToday = hasMstExamToday,
+            lastDismissedEpochDay = preferences.getLastCheckInDismissedEpochDay(),
+            snoozedEpochDay = snoozedCheckInEpochDay,
+            currentMinutesOfDay = currentMinutesOfDay,
+            checkInTimeMinutes = preferences.getCheckInTimeMinutes(),
+            timeoutMinutes = preferences.getCheckInTimeoutMinutes()
+        )
+
+        when (decision) {
+            MorningCheckInDecision.HIDE -> {
+                _showCheckInDialog.value = false
+                _checkInWindowExpired.value = false
+            }
+            MorningCheckInDecision.SHOW_ACTIVE -> {
+                _checkInWindowExpired.value = false
+                _showCheckInDialog.value = true
+            }
+            MorningCheckInDecision.SHOW_EXPIRED -> {
+                // Avoid silently locking every class absent on a late cold launch;
+                // prompt the user clearly to confirm or mark absent instead.
+                _checkInWindowExpired.value = true
+                _showCheckInDialog.value = true
+            }
+        }
+    }
+
+    fun confirmAttendingToday(currentDate: LocalDate = LocalDate.now()) {
+        val todayEpochDay = currentDate.toEpochDay()
+        preferences.setLastCheckInDismissedEpochDay(todayEpochDay)
+        snoozedCheckInEpochDay = null
+        _showCheckInDialog.value = false
+        _checkInWindowExpired.value = false
+    }
+
+    fun markAllAbsentToday(
+        currentDate: LocalDate = LocalDate.now(),
+        onNotification: ((String) -> Unit)? = null
+    ) {
+        val todayEpochDay = currentDate.toEpochDay()
+        val dayOfWeek = currentDate.dayOfWeek.value
+        val slots = uiState.value.timetableSlots.filter { it.dayOfWeek == dayOfWeek }
+        performMorningCheckInAutoAbsent(todayEpochDay, slots, onNotification)
+    }
+
+    fun dismissCheckInDialog(currentDate: LocalDate = LocalDate.now()) {
+        snoozedCheckInEpochDay = currentDate.toEpochDay()
+        _showCheckInDialog.value = false
+    }
+
+    private fun performMorningCheckInAutoAbsent(
+        todayEpochDay: Long,
+        todaySlots: List<TimetableEntity>,
+        onNotification: ((String) -> Unit)?
+    ) {
+        viewModelScope.launch {
+            val subjectIds = todaySlots.map { it.subjectId }.distinct()
+            var markedCount = 0
+
+            for (subjectId in subjectIds) {
+                val existingLog = uiState.value.allLogs.firstOrNull {
+                    it.subjectId == subjectId && it.epochDay == todayEpochDay
+                }
+                if (existingLog == null) {
+                    val recorded = repository.recordAttendance(
+                        subjectId = subjectId,
+                        epochDay = todayEpochDay,
+                        status = AttendanceStatus.ABSENT,
+                        isLocked = true,
+                        note = "Marked absent (Morning check-in)"
+                    )
+                    if (recorded) markedCount++
+                }
+            }
+
+            preferences.setLastCheckInDismissedEpochDay(todayEpochDay)
+            snoozedCheckInEpochDay = null
+            _showCheckInDialog.value = false
+            _checkInWindowExpired.value = false
+
+            val msg = if (markedCount > 0) {
+                "Marked $markedCount scheduled class(es) absent today."
+            } else {
+                "Scheduled classes were already logged today."
+            }
+            onNotification?.invoke(msg)
+        }
+    }
+
+    // MST exams can occur during lunch time, so no lunch check is applied.
+    // Returns false if an MST with the same (subjectId, mstNumber) already exists.
     fun addMstExam(
         subjectId: Long,
         mstNumber: Int,
         examEpochDay: Long,
         timeSlotLabel: String
-    ) {
+    ): Boolean {
+        val clampedMst = mstNumber.coerceIn(1, 2)
+        val duplicate = uiState.value.mstExams.any {
+            it.subjectId == subjectId && it.mstNumber == clampedMst
+        }
+        if (duplicate) return false
+
         viewModelScope.launch {
             repository.addMstExam(
                 MstExamEntity(
                     subjectId = subjectId,
-                    mstNumber = mstNumber.coerceIn(1, 2),
+                    mstNumber = clampedMst,
                     examEpochDay = examEpochDay,
                     timeSlotLabel = timeSlotLabel.trim()
                 )
             )
+            onScheduleChanged?.invoke()
+        }
+        return true
+    }
+
+    fun updateMstExam(exam: MstExamEntity): Boolean {
+        val clampedMst = exam.mstNumber.coerceIn(1, 2)
+        val duplicate = uiState.value.mstExams.any {
+            it.id != exam.id && it.subjectId == exam.subjectId && it.mstNumber == clampedMst
+        }
+        if (duplicate) return false
+
+        viewModelScope.launch {
+            repository.updateMstExam(
+                exam.copy(
+                    mstNumber = clampedMst,
+                    timeSlotLabel = exam.timeSlotLabel.trim()
+                )
+            )
+            onScheduleChanged?.invoke()
+        }
+        return true
+    }
+
+    fun deleteMstExam(exam: MstExamEntity) {
+        viewModelScope.launch {
+            repository.deleteMstExam(exam)
+            onScheduleChanged?.invoke()
         }
     }
 
     fun buildBackupJson(): String {
         val state = uiState.value
         val root = JSONObject()
-        root.put("version", 2)
+        root.put("version", 4)
         root.put("exportedAtEpochDay", LocalDate.now().toEpochDay())
         root.put("semesterNumber", state.semesterNumber)
         root.put("semesterType", state.semesterType.name)
         root.put("use12HourClock", use12HourClockFlow.value)
         root.put("lunchStartMinutes", lunchStartMinutesFlow.value)
         root.put("lunchEndMinutes", lunchEndMinutesFlow.value)
+        root.put("checkInEnabled", checkInEnabledFlow.value)
+        root.put("checkInTimeMinutes", checkInTimeMinutesFlow.value)
+        root.put("checkInTimeoutMinutes", checkInTimeoutMinutesFlow.value)
+        root.put("classRemindersEnabled", classRemindersEnabledFlow.value)
+        root.put("mstRemindersEnabled", mstRemindersEnabledFlow.value)
+        root.put("mstReminderTimeMinutes", mstReminderTimeMinutesFlow.value)
+        root.put("labRemindersEnabled", labRemindersEnabledFlow.value)
+        root.put("labReminderTimeMinutes", labReminderTimeMinutesFlow.value)
+        root.put("assignmentRemindersEnabled", assignmentRemindersEnabledFlow.value)
+        root.put("assignmentReminderTimeMinutes", assignmentReminderTimeMinutesFlow.value)
+        root.put("assignmentLeadDaysFirst", assignmentLeadDaysFirstFlow.value)
+        root.put("assignmentLeadDaysSecond", assignmentLeadDaysSecondFlow.value)
+        root.put("mstMaxMarks", mstMaxMarksFlow.value)
+        root.put("themeMode", themeModeFlow.value)
 
         val subjectsArray = JSONArray()
         state.subjects.forEach { item ->
@@ -250,6 +723,7 @@ class AttendanceViewModel(
                     put("quiz1Marks", s.quiz1Marks)
                     put("quiz2Marks", s.quiz2Marks)
                     put("assignmentMarks", s.assignmentMarks)
+                    put("colorHex", s.colorHex)
                 }
             )
         }
@@ -301,6 +775,33 @@ class AttendanceViewModel(
         }
         root.put("attendanceLogs", logsArray)
 
+        val holidaysArray = JSONArray()
+        state.holidays.forEach { holiday ->
+            holidaysArray.put(
+                JSONObject().apply {
+                    put("epochDay", holiday.epochDay)
+                    put("label", holiday.label)
+                    put("isFromDeviceCalendar", holiday.isFromDeviceCalendar)
+                }
+            )
+        }
+        root.put("holidays", holidaysArray)
+
+        val assignmentsArray = JSONArray()
+        state.allAssignments.forEach { assignment ->
+            assignmentsArray.put(
+                JSONObject().apply {
+                    put("subjectId", assignment.subjectId)
+                    put("assignmentNumber", assignment.assignmentNumber)
+                    put("title", assignment.title)
+                    put("dueEpochDay", assignment.dueEpochDay)
+                    put("isSubmitted", assignment.isSubmitted)
+                    put("marks", assignment.marks)
+                }
+            )
+        }
+        root.put("assignments", assignmentsArray)
+
         return root.toString(2)
     }
 
@@ -315,10 +816,159 @@ class AttendanceViewModel(
                     !root.has("subjects") &&
                     !root.has("attendanceLogs") &&
                     !root.has("timetableSlots") &&
-                    !root.has("mstExams")
+                    !root.has("mstExams") &&
+                    !root.has("holidays")
                 ) {
                     throw IllegalArgumentException("Invalid backup file: missing recognizable sections.")
                 }
+
+                val subjectsArray = root.optJSONArray("subjects") ?: JSONArray()
+                val subjectsToRestore = mutableListOf<Pair<Long, SubjectEntity>>()
+                for (i in 0 until subjectsArray.length()) {
+                    val obj = subjectsArray.getJSONObject(i)
+                    val oldId = obj.optLong("id", -1L)
+                    val name = obj.optString("name", "").trim()
+                    if (name.isEmpty()) continue
+
+                    subjectsToRestore += oldId to SubjectEntity(
+                        name = name,
+                        code = obj.optString("code", ""),
+                        roomLocation = obj.optString("roomLocation", ""),
+                        targetPercentage = obj.optDouble("targetPercentage", 75.0),
+                        isLab = obj.optBoolean("isLab", false),
+                        colorHex = if (obj.has("colorHex") && !obj.isNull("colorHex")) {
+                            obj.getLong("colorHex")
+                        } else {
+                            0xFF4F8EF7L
+                        },
+                        mst1Marks = if (obj.has("mst1Marks") && !obj.isNull("mst1Marks")) obj.getDouble("mst1Marks") else null,
+                        mst2Marks = if (obj.has("mst2Marks") && !obj.isNull("mst2Marks")) obj.getDouble("mst2Marks") else null,
+                        quiz1Marks = if (obj.has("quiz1Marks") && !obj.isNull("quiz1Marks")) obj.getDouble("quiz1Marks") else null,
+                        quiz2Marks = if (obj.has("quiz2Marks") && !obj.isNull("quiz2Marks")) obj.getDouble("quiz2Marks") else null,
+                        assignmentMarks = if (obj.has("assignmentMarks") && !obj.isNull("assignmentMarks")) obj.getDouble("assignmentMarks") else null
+                    )
+                }
+
+                data class RawSlot(val oldSubjectId: Long, val slot: TimetableEntity)
+                val slotsArray = root.optJSONArray("timetableSlots") ?: JSONArray()
+                val slotsToRestore = buildList {
+                    for (i in 0 until slotsArray.length()) {
+                        val obj = slotsArray.getJSONObject(i)
+                        val oldSubjectId = obj.optLong("subjectId", -1L)
+                        val dayOfWeek = obj.optInt("dayOfWeek", 1)
+                        val lectureNumber = obj.optInt("lectureNumber", 1)
+                        if (dayOfWeek !in 1..5 || lectureNumber !in 1..8) continue
+                        add(
+                            RawSlot(
+                                oldSubjectId = oldSubjectId,
+                                slot = TimetableEntity(
+                                    subjectId = 0L,
+                                    dayOfWeek = dayOfWeek,
+                                    startMinutesOfDay = obj.optInt("startMinutesOfDay", defaultMinutesForLecture(lectureNumber)),
+                                    durationMinutes = obj.optInt("durationMinutes", 55),
+                                    lectureNumber = lectureNumber,
+                                    roomLocation = obj.optString("roomLocation", "")
+                                )
+                            )
+                        )
+                    }
+                }
+
+                data class RawMst(val oldSubjectId: Long, val exam: MstExamEntity)
+                val mstArray = root.optJSONArray("mstExams") ?: JSONArray()
+                val mstToRestore = buildList {
+                    for (i in 0 until mstArray.length()) {
+                        val obj = mstArray.getJSONObject(i)
+                        val oldSubjectId = obj.optLong("subjectId", -1L)
+                        add(
+                            RawMst(
+                                oldSubjectId = oldSubjectId,
+                                exam = MstExamEntity(
+                                    subjectId = 0L,
+                                    mstNumber = obj.optInt("mstNumber", 1).coerceIn(1, 2),
+                                    examEpochDay = obj.optLong("examEpochDay", LocalDate.now().toEpochDay()),
+                                    timeSlotLabel = obj.optString("timeSlotLabel", "")
+                                )
+                            )
+                        )
+                    }
+                }
+
+                data class RawLog(val oldSubjectId: Long, val log: AttendanceLogEntity)
+                val logsArray = root.optJSONArray("attendanceLogs") ?: JSONArray()
+                val logsToRestore = buildList {
+                    for (i in 0 until logsArray.length()) {
+                        val obj = logsArray.getJSONObject(i)
+                        val oldSubjectId = obj.optLong("subjectId", -1L)
+                        val status = runCatching {
+                            AttendanceStatus.valueOf(obj.optString("status", AttendanceStatus.PRESENT.name))
+                        }.getOrDefault(AttendanceStatus.PRESENT)
+                        add(
+                            RawLog(
+                                oldSubjectId = oldSubjectId,
+                                log = AttendanceLogEntity(
+                                    subjectId = 0L,
+                                    epochDay = obj.optLong("epochDay", LocalDate.now().toEpochDay()),
+                                    status = status,
+                                    isLocked = obj.optBoolean("isLocked", true),
+                                    isMstBenefit = obj.optBoolean("isMstBenefit", false),
+                                    note = obj.optString("note", "")
+                                )
+                            )
+                        )
+                    }
+                }
+
+                val holidaysArray = root.optJSONArray("holidays")
+                val holidaysToRestore: List<HolidayEntity>? = if (holidaysArray != null) {
+                    buildList {
+                        for (i in 0 until holidaysArray.length()) {
+                            val obj = holidaysArray.getJSONObject(i)
+                            if (!obj.has("epochDay") || obj.isNull("epochDay")) continue
+                            add(
+                                HolidayEntity(
+                                    epochDay = obj.getLong("epochDay"),
+                                    label = obj.optString("label", "Holiday").ifBlank { "Holiday" },
+                                    isFromDeviceCalendar = obj.optBoolean("isFromDeviceCalendar", false)
+                                )
+                            )
+                        }
+                    }
+                } else {
+                    null
+                }
+
+                // Clear & re-insert inside a single DB transaction before mutating preferences/flows
+                val assignmentsArray = root.optJSONArray("assignments")
+                val assignmentsToRestore: List<Pair<Long, AssignmentEntity>>? = if (assignmentsArray != null) {
+                    buildList {
+                        for (i in 0 until assignmentsArray.length()) {
+                            val obj = assignmentsArray.getJSONObject(i)
+                            val oldSubjectId = obj.optLong("subjectId", -1L)
+                            add(
+                                oldSubjectId to AssignmentEntity(
+                                    subjectId = 0L,
+                                    assignmentNumber = obj.optInt("assignmentNumber", 1).coerceIn(1, 4),
+                                    title = obj.optString("title", ""),
+                                    dueEpochDay = if (obj.has("dueEpochDay") && !obj.isNull("dueEpochDay")) obj.getLong("dueEpochDay") else null,
+                                    isSubmitted = obj.optBoolean("isSubmitted", false),
+                                    marks = if (obj.has("marks") && !obj.isNull("marks")) obj.getDouble("marks") else null
+                                )
+                            )
+                        }
+                    }
+                } else {
+                    null
+                }
+
+                val counts = repository.replaceAllFromBackup(
+                    subjects = subjectsToRestore,
+                    slots = slotsToRestore.map { it.oldSubjectId to it.slot },
+                    mstExams = mstToRestore.map { it.oldSubjectId to it.exam },
+                    logs = logsToRestore.map { it.oldSubjectId to it.log },
+                    holidays = holidaysToRestore,
+                    assignments = assignmentsToRestore
+                )
 
                 if (root.has("semesterNumber")) {
                     setSemesterNumber(root.optInt("semesterNumber", semesterNumberFlow.value))
@@ -336,95 +986,55 @@ class AttendanceViewModel(
                 val lunchStart = root.optInt("lunchStartMinutes", lunchStartMinutesFlow.value)
                 val lunchEnd = root.optInt("lunchEndMinutes", lunchEndMinutesFlow.value)
                 if (lunchEnd > lunchStart) {
-                    lunchStartMinutesFlow.value = lunchStart
-                    lunchEndMinutesFlow.value = lunchEnd
+                    setLunchWindow(lunchStart, lunchEnd)
                 }
 
-                val subjectsArray = root.optJSONArray("subjects") ?: JSONArray()
-                val subjectIdMap = mutableMapOf<Long, Long>()
-
-                for (i in 0 until subjectsArray.length()) {
-                    val obj = subjectsArray.getJSONObject(i)
-                    val oldId = obj.optLong("id", -1L)
-                    val name = obj.optString("name", "").trim()
-                    if (name.isEmpty()) continue
-
-                    val insertedId = repository.addSubject(
-                        SubjectEntity(
-                            name = name,
-                            code = obj.optString("code", ""),
-                            roomLocation = obj.optString("roomLocation", ""),
-                            targetPercentage = obj.optDouble("targetPercentage", 75.0),
-                            isLab = obj.optBoolean("isLab", false),
-                            mst1Marks = if (obj.has("mst1Marks") && !obj.isNull("mst1Marks")) obj.getDouble("mst1Marks") else null,
-                            mst2Marks = if (obj.has("mst2Marks") && !obj.isNull("mst2Marks")) obj.getDouble("mst2Marks") else null,
-                            quiz1Marks = if (obj.has("quiz1Marks") && !obj.isNull("quiz1Marks")) obj.getDouble("quiz1Marks") else null,
-                            quiz2Marks = if (obj.has("quiz2Marks") && !obj.isNull("quiz2Marks")) obj.getDouble("quiz2Marks") else null,
-                            assignmentMarks = if (obj.has("assignmentMarks") && !obj.isNull("assignmentMarks")) obj.getDouble("assignmentMarks") else null
-                        )
+                if (root.has("checkInEnabled")) {
+                    setCheckInEnabled(root.optBoolean("checkInEnabled", checkInEnabledFlow.value))
+                }
+                if (root.has("checkInTimeMinutes")) {
+                    setCheckInTimeMinutes(root.optInt("checkInTimeMinutes", checkInTimeMinutesFlow.value))
+                }
+                if (root.has("checkInTimeoutMinutes")) {
+                    setCheckInTimeoutMinutes(root.optInt("checkInTimeoutMinutes", checkInTimeoutMinutesFlow.value))
+                }
+                if (root.has("classRemindersEnabled")) {
+                    setClassRemindersEnabled(root.optBoolean("classRemindersEnabled", classRemindersEnabledFlow.value))
+                }
+                if (root.has("mstRemindersEnabled")) {
+                    setMstRemindersEnabled(root.optBoolean("mstRemindersEnabled", mstRemindersEnabledFlow.value))
+                }
+                if (root.has("mstReminderTimeMinutes")) {
+                    setMstReminderTimeMinutes(root.optInt("mstReminderTimeMinutes", mstReminderTimeMinutesFlow.value))
+                }
+                if (root.has("labRemindersEnabled")) {
+                    setLabRemindersEnabled(root.optBoolean("labRemindersEnabled", labRemindersEnabledFlow.value))
+                }
+                if (root.has("labReminderTimeMinutes")) {
+                    setLabReminderTimeMinutes(root.optInt("labReminderTimeMinutes", labReminderTimeMinutesFlow.value))
+                }
+                if (root.has("assignmentRemindersEnabled")) {
+                    setAssignmentRemindersEnabled(root.optBoolean("assignmentRemindersEnabled", assignmentRemindersEnabledFlow.value))
+                }
+                if (root.has("assignmentReminderTimeMinutes")) {
+                    setAssignmentReminderTimeMinutes(root.optInt("assignmentReminderTimeMinutes", assignmentReminderTimeMinutesFlow.value))
+                }
+                if (root.has("assignmentLeadDaysFirst") || root.has("assignmentLeadDaysSecond")) {
+                    setAssignmentLeadDays(
+                        root.optInt("assignmentLeadDaysFirst", assignmentLeadDaysFirstFlow.value),
+                        root.optInt("assignmentLeadDaysSecond", assignmentLeadDaysSecondFlow.value)
                     )
-                    if (oldId != -1L) {
-                        subjectIdMap[oldId] = insertedId
-                    }
                 }
-
-                val slotsArray = root.optJSONArray("timetableSlots") ?: JSONArray()
-                var restoredSlots = 0
-                for (i in 0 until slotsArray.length()) {
-                    val obj = slotsArray.getJSONObject(i)
-                    val mappedSubjectId = subjectIdMap[obj.optLong("subjectId", -1L)] ?: continue
-                    val dayOfWeek = obj.optInt("dayOfWeek", 1)
-                    val lectureNumber = obj.optInt("lectureNumber", 1)
-                    if (dayOfWeek !in 1..5 || lectureNumber !in 1..8) continue
-
-                    repository.addTimetableSlot(
-                        TimetableEntity(
-                            subjectId = mappedSubjectId,
-                            dayOfWeek = dayOfWeek,
-                            startMinutesOfDay = obj.optInt("startMinutesOfDay", defaultMinutesForLecture(lectureNumber)),
-                            durationMinutes = obj.optInt("durationMinutes", 55),
-                            lectureNumber = lectureNumber,
-                            roomLocation = obj.optString("roomLocation", "")
-                        )
-                    )
-                    restoredSlots++
+                if (root.has("mstMaxMarks")) {
+                    setMstMaxMarks(root.optDouble("mstMaxMarks", mstMaxMarksFlow.value))
                 }
-
-                val mstArray = root.optJSONArray("mstExams") ?: JSONArray()
-                var restoredMst = 0
-                for (i in 0 until mstArray.length()) {
-                    val obj = mstArray.getJSONObject(i)
-                    val mappedSubjectId = subjectIdMap[obj.optLong("subjectId", -1L)] ?: continue
-                    repository.addMstExam(
-                        MstExamEntity(
-                            subjectId = mappedSubjectId,
-                            mstNumber = obj.optInt("mstNumber", 1).coerceIn(1, 2),
-                            examEpochDay = obj.optLong("examEpochDay", LocalDate.now().toEpochDay()),
-                            timeSlotLabel = obj.optString("timeSlotLabel", "")
-                        )
-                    )
-                    restoredMst++
+                if (root.has("themeMode")) {
+                    setThemeMode(root.optString("themeMode", themeModeFlow.value))
                 }
+                snoozedCheckInEpochDay = null
+                onScheduleChanged?.invoke()
 
-                val logsArray = root.optJSONArray("attendanceLogs") ?: JSONArray()
-                var restoredLogs = 0
-                for (i in 0 until logsArray.length()) {
-                    val obj = logsArray.getJSONObject(i)
-                    val mappedSubjectId = subjectIdMap[obj.optLong("subjectId", -1L)] ?: continue
-                    val status = runCatching {
-                        AttendanceStatus.valueOf(obj.optString("status", AttendanceStatus.PRESENT.name))
-                    }.getOrDefault(AttendanceStatus.PRESENT)
-
-                    repository.recordAttendance(
-                        subjectId = mappedSubjectId,
-                        epochDay = obj.optLong("epochDay", LocalDate.now().toEpochDay()),
-                        status = status,
-                        note = obj.optString("note", "")
-                    )
-                    restoredLogs++
-                }
-
-                "Restored ${subjectIdMap.size} subject(s), $restoredSlots slot(s), $restoredMst MST(s), and $restoredLogs log(s)."
+                "Restored ${counts.subjects} subject(s), ${counts.slots} slot(s), ${counts.mstExams} MST(s), ${counts.logs} log(s), ${counts.holidays} holiday(s), and ${counts.assignments} assignment(s)."
             }
             onComplete(result)
         }
@@ -434,10 +1044,14 @@ class AttendanceViewModel(
         name: String,
         code: String,
         roomLocation: String,
-        isLab: Boolean
+        isLab: Boolean,
+        colorHex: Long? = null
     ) {
         val trimmedName = name.trim()
         if (trimmedName.isEmpty()) return
+
+        val usedColors = uiState.value.subjects.map { it.subject.colorHex }
+        val resolvedColor = colorHex ?: nextDistinctSubjectColorHex(usedColors)
 
         viewModelScope.launch {
             repository.addSubject(
@@ -446,26 +1060,75 @@ class AttendanceViewModel(
                     code = code.trim(),
                     roomLocation = roomLocation.trim(),
                     targetPercentage = 75.0,
-                    isLab = isLab
+                    isLab = isLab,
+                    colorHex = resolvedColor
                 )
             )
+            onScheduleChanged?.invoke()
+        }
+    }
+
+    fun updateSubjectDetails(
+        subjectId: Long,
+        name: String,
+        code: String,
+        roomLocation: String,
+        colorHex: Long,
+        targetPercentage: Double,
+        isLab: Boolean
+    ) {
+        val trimmedName = name.trim()
+        if (trimmedName.isEmpty()) return
+
+        viewModelScope.launch {
+            repository.updateSubjectDetails(
+                subjectId = subjectId,
+                name = trimmedName,
+                code = code.trim(),
+                roomLocation = roomLocation.trim(),
+                colorHex = colorHex,
+                targetPercentage = targetPercentage.coerceIn(1.0, 100.0),
+                isLab = isLab
+            )
+            onScheduleChanged?.invoke()
         }
     }
 
     fun deleteSubject(subject: SubjectEntity) {
         viewModelScope.launch {
             repository.deleteSubjectCascade(subject)
+            onScheduleChanged?.invoke()
         }
     }
 
-    fun markAttendanceForToday(subjectId: Long, status: AttendanceStatus, note: String = "") {
+    fun markAttendanceForToday(
+        subjectId: Long,
+        status: AttendanceStatus,
+        note: String = "",
+        epochDay: Long = currentDateFlow.value.toEpochDay()
+    ): Boolean {
+        val alreadyLogged = uiState.value.allLogs.any {
+            it.subjectId == subjectId && it.epochDay == epochDay
+        }
+        if (alreadyLogged) return false
+
         viewModelScope.launch {
             repository.recordAttendance(
                 subjectId = subjectId,
-                epochDay = LocalDate.now().toEpochDay(),
+                epochDay = epochDay,
                 status = status,
                 note = note
             )
+        }
+        return true
+    }
+
+    /**
+     * Strictly for the short post-mark snackbar Undo window before the user moves on.
+     */
+    fun undoRecentAttendance(subjectId: Long, epochDay: Long) {
+        viewModelScope.launch {
+            repository.deleteAttendanceLog(subjectId, epochDay)
         }
     }
 
@@ -496,12 +1159,13 @@ class AttendanceViewModel(
         lectureNumber: Int,
         roomLocation: String,
         isLab: Boolean,
-        startMinutesOfDay: Int = defaultMinutesForLecture(lectureNumber),
+        startMinutesOfDay: Int = defaultMinutesForLecture(lectureNumber, lunchEndMinutesFlow.value),
         durationMinutes: Int = if (isLab) 110 else 55
     ): Boolean {
-        if (hasSlotCollision(dayOfWeek, startMinutesOfDay, durationMinutes)) return false
         if (dayOfWeek !in 1..5 || lectureNumber !in 1..8) return false
-        if (isLab && lectureNumber == 5) return false
+        if (isLab && (lectureNumber == 5 || lectureNumber == 8)) return false
+        if (hasLectureNumberCollision(dayOfWeek, lectureNumber, durationMinutes)) return false
+        if (hasSlotCollision(dayOfWeek, startMinutesOfDay, durationMinutes)) return false
 
         val endMinutes = startMinutesOfDay + durationMinutes
         val lunchStart = lunchStartMinutesFlow.value
@@ -519,6 +1183,7 @@ class AttendanceViewModel(
                     roomLocation = roomLocation.trim()
                 )
             )
+            onScheduleChanged?.invoke()
         }
         return true
     }
@@ -526,6 +1191,7 @@ class AttendanceViewModel(
     fun deleteTimetableSlot(slot: TimetableEntity) {
         viewModelScope.launch {
             repository.deleteTimetableSlot(slot)
+            onScheduleChanged?.invoke()
         }
     }
 
@@ -536,10 +1202,10 @@ class AttendanceViewModel(
         roomLocation: String,
         startMinutesOfDay: Int
     ): Boolean {
-
         if (dayOfWeek !in 1..5 || lectureNumber !in 1..8) return false
         val duration = if (existing.durationMinutes == 110) 110 else 55
-        if (duration == 110 && lectureNumber == 5) return false
+        if (duration == 110 && (lectureNumber == 5 || lectureNumber == 8)) return false
+        if (hasLectureNumberCollision(dayOfWeek, lectureNumber, duration, ignoreSlotId = existing.id)) return false
 
         val endMinutes = startMinutesOfDay + duration
         val lunchStart = lunchStartMinutesFlow.value
@@ -551,7 +1217,9 @@ class AttendanceViewModel(
                 dayOfWeek = dayOfWeek,
                 startMinutesOfDay = startMinutesOfDay,
                 durationMinutes = duration,
-                ignoreSlotId = existing.id)) return false
+                ignoreSlotId = existing.id
+            )
+        ) return false
 
         viewModelScope.launch {
             repository.updateTimetableSlot(
@@ -563,21 +1231,44 @@ class AttendanceViewModel(
                     durationMinutes = duration
                 )
             )
+            onScheduleChanged?.invoke()
         }
         return true
     }
 
     class Factory(
         private val repository: AttendanceRepository,
-        private val preferences: AppPreferences
+        private val holidayDao: HolidayDao,
+        private val preferences: AppPreferences,
+        private val onScheduleChanged: (() -> Unit)? = null
     ) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T {
             if (modelClass.isAssignableFrom(AttendanceViewModel::class.java)) {
-                return AttendanceViewModel(repository, preferences) as T
+                return AttendanceViewModel(repository, holidayDao, preferences, onScheduleChanged) as T
             }
             throw IllegalArgumentException("Unknown ViewModel class")
         }
+    }
+
+    private fun hasLectureNumberCollision(
+        dayOfWeek: Int,
+        lectureNumber: Int,
+        durationMinutes: Int,
+        ignoreSlotId: Long? = null
+    ): Boolean {
+        val requestedRange = if (durationMinutes == 110) lectureNumber..(lectureNumber + 1) else lectureNumber..lectureNumber
+        return uiState.value.timetableSlots
+            .asSequence()
+            .filter { it.id != ignoreSlotId && it.dayOfWeek == dayOfWeek }
+            .any { existing ->
+                val existingRange = if (existing.durationMinutes == 110) {
+                    existing.lectureNumber..(existing.lectureNumber + 1)
+                } else {
+                    existing.lectureNumber..existing.lectureNumber
+                }
+                requestedRange.first <= existingRange.last && requestedRange.last >= existingRange.first
+            }
     }
 
     private fun hasSlotCollision(
@@ -606,7 +1297,7 @@ class AttendanceViewModel(
         note: String,
         isMstBenefit: Boolean = false
     ): Boolean {
-        val todayEpochDay = java.time.LocalDate.now().toEpochDay()
+        val todayEpochDay = LocalDate.now().toEpochDay()
         if (epochDay > todayEpochDay) return false
 
         val alreadyLogged = uiState.value.allLogs.any {
@@ -625,5 +1316,10 @@ class AttendanceViewModel(
             )
         }
         return true
+    }
+
+    companion object {
+        const val DEFAULT_LUNCH_START = DEFAULT_LUNCH_START_MINUTES
+        const val DEFAULT_LUNCH_END = DEFAULT_LUNCH_END_MINUTES
     }
 }
